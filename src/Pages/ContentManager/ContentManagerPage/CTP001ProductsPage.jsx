@@ -5,7 +5,6 @@ import {
   Card,
   Button,
   Input,
-  InputNumber,
   Space,
   Tag,
   Avatar,
@@ -156,7 +155,7 @@ const CTP001ProductsPage = () => {
   const [websiteSearchText, setWebsiteSearchText] = useState("");
 
   const [isMerging, setIsMerging] = useState(false);
-  const [isLoadingWebsite, setIsLoadingWebsite] = useState(false);
+  const [isLoadingWebsite, setIsLoadingWebsite] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Variant details (with price)
@@ -222,7 +221,6 @@ const CTP001ProductsPage = () => {
     dispatch(getMergedProducts());
     dispatch(fetchAllCTP002ProductVariants());
 
-    setIsLoadingWebsite(true);
     dispatch(fetchAllProducts()).finally(() => setIsLoadingWebsite(false));
   }, [dispatch]);
 
@@ -240,7 +238,18 @@ const CTP001ProductsPage = () => {
       dispatch(fetchAllCTP002ProductVariants()),
       dispatch(fetchAllProducts()),
     ])
-      .then(() => message.success("Refreshed!"))
+      .then((results) => {
+        const hasFailure = results.some(
+          (result) =>
+            result.status === "rejected" ||
+            result.value?.meta?.requestStatus === "rejected"
+        );
+        if (hasFailure) {
+          message.error("Some data failed to refresh");
+        } else {
+          message.success("Refreshed!");
+        }
+      })
       .catch(() => message.error("Some data failed to refresh"))
       .finally(() => setIsRefreshing(false));
   }, [
@@ -416,7 +425,7 @@ const handleConfirmLink = async () => {
     const result = websiteSearchText
       ? mapped.filter(
           (item) =>
-            item.productName
+            String(item.productName ?? "")
               .toLowerCase()
               .includes(websiteSearchText.toLowerCase()) ||
             String(item.productId).includes(websiteSearchText)

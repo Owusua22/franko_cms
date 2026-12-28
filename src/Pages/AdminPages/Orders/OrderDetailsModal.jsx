@@ -1,4 +1,5 @@
-import React, {
+
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -12,73 +13,41 @@ import {
 } from '../../../Redux/Slice/orderSlice';
 import {
   Modal,
-  Spin,
-  Button,
   Image,
-  Empty,
-  Alert,
-  Skeleton,
   Tooltip,
 } from 'antd';
 import {
   User,
   Phone,
   MapPin,
-  Edit3,
+  Mail,
   FileText,
   Clock,
   Printer,
   Download,
   X,
   Package,
-  CreditCard,
   Truck,
   ShoppingCart,
   RotateCcw,
+  RefreshCw,
+  Banknote,
+  PencilLine,
+  StickyNote,
 } from 'lucide-react';
 import PrintableInvoice from './PrintableInvoice';
 import { saveAs } from 'file-saver';
 import * as XLSX from 'xlsx';
 
-/* ==================================================================
-   WHY THIS MODAL FELT SLOW
-   ------------------------------------------------------------------
-   SalesOrderGet is fast. Two things in the UI were hiding that:
-
-   1. Orders.jsx awaited SalesOrderGet (sometimes twice, `_id` then
-      `orderCode`) BEFORE mounting this dialog. Nothing appeared until the
-      network answered.
-
-   2. This dialog then did:
-        Promise.all([ fetchSalesOrderById, fetchOrderDeliveryAddress ])
-          .finally(() => setPending(false))
-      The content was gated on the SLOWEST of the two. So a fast sales order
-      still waited for GetOrderDeliveryAddress — exactly the reported symptom.
-
-   It also fired a duplicate SalesOrderGet, because the parent had already
-   fetched the same record.
-
-   Now: the dialog mounts immediately from the row data, runs BOTH requests
-   independently, paints the order lines as soon as they land, and shows a
-   skeleton in the address card until (or instead of) its request finishing.
-   A slow/failed address never blocks the items, the total, or the invoice.
-   ================================================================== */
-
 /* ---------------------------------------------------------------- *
- * Identifiers
+ * Identifiers (unchanged logic — see history):
  *
  * /Order/SalesOrderGet/{Orderid}  — the row's `_id` or its `orderCode`
  * /Order/GetOrderDeliveryAddress/{OrderCode} — the BUSINESS ORDER CODE
- *                                               (per the OpenAPI document)
- *
- * Which one SalesOrderGet actually keys on can differ per deployment, so both
- * are tried and the winner is remembered for the rest of the session: after the
- * first open, subsequent opens use the working identifier FIRST (no wasted
- * round-trip on an empty/failed lookup).
  * ---------------------------------------------------------------- */
 let resolvedIdKind = null; // 'id' | 'code' | null
 
-export const buildCandidates = ({
+const buildCandidates = ({
   order,
   orderId,
   orderCode,
@@ -118,13 +87,8 @@ export const buildCandidates = ({
   });
 };
 
-/* Never assume the payload is an array.
- *
- * This API also answers HTTP 200 with a status wrapper on failure
- * (`{ responseCode: "0", responseMessage: "..." }`). That is NOT an order line
- * and must not be rendered as one — otherwise a failed lookup looks like an
- * order with no product name. */
-export const toItems = (value) => {
+/* Never assume the payload is an array. */
+const toItems = (value) => {
   if (Array.isArray(value)) return value;
   if (value == null || value === '') return [];
 
@@ -159,7 +123,7 @@ const pickText = (source, ...keys) => {
 
 /* GetOrderDeliveryAddress can answer with [], [addr], {data:[addr]}, a bare
  * object, or a status wrapper. Normalize to an object or null. */
-export const toAddress = (payload) => {
+const toAddress = (payload) => {
   if (!payload) return null;
 
   let candidate = null;
@@ -229,20 +193,29 @@ const toNumber = (value) => {
   return Number.isFinite(number) ? number : 0;
 };
 
-const formatPrice = (amount) =>
-  String(toNumber(amount)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+/* Proper cedis formatting — thousands separators + exactly two decimals. */
+const formatCedis = (amount) =>
+  `₵${toNumber(amount).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 
-/**
- * Returns a tag only when it contains meaningful, non-numeric text.
- *
- * Examples:
- * "53274769"  -> hidden
- * 53274769    -> hidden
- * ""          -> hidden
- * null        -> hidden
- * "VIP"       -> displayed
- * "URGENT-02" -> displayed
- */
+/* Human-friendly date: "24 Dec 2026, 9:04 pm" instead of 12/24/2026, 9:04:00 PM */
+const formatDateTime = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
+/** Returns a tag only when it contains meaningful, non-numeric text. */
 const getDisplayTag = (item) => {
   const value = item?.tag ?? item?.Tag;
 
@@ -250,7 +223,6 @@ const getDisplayTag = (item) => {
 
   const tag = String(value).trim();
 
-  // Hide empty values and numeric tags.
   if (!tag || Number.isFinite(Number(tag))) return '';
 
   return tag;
@@ -258,28 +230,63 @@ const getDisplayTag = (item) => {
 
 const backendBaseURL = 'https://cms.frankotrading.com';
 
+/* Status badge tone — brand colours where semantically right. */
+const statusToneClass = (status) => {
+  const s = String(status || '').toLowerCase();
+  if (['completed', 'delivery', 'delivered', 'confirmed'].includes(s))
+    return 'bg-franko-green-light text-franko-green';
+  if (['cancelled', 'canceled', 'wrong number', 'out of stock', 'unreachable'].includes(s))
+    return 'bg-franko-red-light text-franko-red';
+  if (['pending', 'processing', 'order placement', 'not answered'].includes(s))
+    return 'bg-amber-50 text-amber-700';
+  if (['shipped', 'multiple orders'].includes(s)) return 'bg-blue-50 text-blue-700';
+  return 'bg-gray-100 text-gray-600';
+};
+
+/* ------------------------- small presentational bits ------------------------ */
+
+/* Small uppercase section label — the modern, calm alternative to a box. */
+const SectionLabel = ({ icon: Icon, children, extra = null }) => (
+  <div className="flex items-center justify-between gap-2 mb-3.5">
+    <h3 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-gray-500">
+      {Icon ? <Icon size={13} className="text-gray-400" aria-hidden="true" /> : null}
+      {children}
+    </h3>
+    {extra}
+  </div>
+);
+
+/* Label-above-value pair — the friendliest way to scan details. */
+const Field = ({ icon: Icon, label, children }) => (
+  <div className="flex items-start gap-2.5 min-w-0">
+    <Icon size={15} className="text-gray-400 mt-1 flex-shrink-0" aria-hidden="true" />
+    <div className="min-w-0">
+      <p className="text-xs text-gray-500 leading-none mb-1">{label}</p>
+      <div className="text-[15px] font-medium text-gray-900 break-words leading-snug">
+        {children || <span className="text-gray-400 font-normal">—</span>}
+      </div>
+    </div>
+  </div>
+);
+
+const LineSkeleton = ({ w = 'w-32' }) => (
+  <div className={`fk-skeleton h-3.5 ${w}`} aria-hidden="true" />
+);
+
+const Divider = () => <hr className="border-gray-100" />;
+
+/* ------------------------------ the modal ---------------------------------- */
+
 const OrderDetailsModal = ({
   order,
   orderId,
   orderCode,
   fallbackOrderId,
   onClose,
+  onUpdateStatus = null, // optional: (order) => void — opens existing cycle update
 }) => {
   const dispatch = useDispatch();
   const printRef = useRef();
-
-  /* ------------------------- order details ------------------------- */
-  const [items, setItems] = useState([]);
-  const [detailsLoading, setDetailsLoading] = useState(true);
-  const [detailsError, setDetailsError] = useState(null);
-  const [resolvedId, setResolvedId] = useState(null);
-  const [detailsRetry, setDetailsRetry] = useState(0);
-
-  /* ------------------------ delivery address ----------------------- */
-  const [address, setAddress] = useState(null);
-  const [addressLoading, setAddressLoading] = useState(true);
-  const [addressError, setAddressError] = useState(null);
-  const [addressRetry, setAddressRetry] = useState(0);
 
   const candidates = useMemo(
     () =>
@@ -291,6 +298,23 @@ const OrderDetailsModal = ({
       }),
     [order, orderId, orderCode, fallbackOrderId]
   );
+
+  /* ------------------------- order details ------------------------- */
+  const [items, setItems] = useState([]);
+  const [detailsLoading, setDetailsLoading] = useState(() => candidates.length > 0);
+  const [detailsError, setDetailsError] = useState(() =>
+    candidates.length ? null : 'This order has no id to look up.'
+  );
+  const [resolvedId, setResolvedId] = useState(null);
+  const [detailsRetry, setDetailsRetry] = useState(0);
+
+  /* ------------------------ delivery address ----------------------- */
+  const [address, setAddress] = useState(null);
+  const [addressLoading, setAddressLoading] = useState(() =>
+    Boolean(order?.orderCode || order?.OrderCode || orderCode || candidates[0]?.value)
+  );
+  const [addressError, setAddressError] = useState(null);
+  const [addressRetry, setAddressRetry] = useState(0);
 
   // Stable primitive for the effect deps.
   const candidatesKey = candidates
@@ -310,6 +334,23 @@ const OrderDetailsModal = ({
 
   const rowOrderDate = order?.orderDate || order?.OrderDate || null;
 
+  const detailsKey = `${candidatesKey}::${detailsRetry}`;
+  const [prevDetailsKey, setPrevDetailsKey] = useState(detailsKey);
+  if (prevDetailsKey !== detailsKey) {
+    setPrevDetailsKey(detailsKey);
+    setDetailsLoading(Boolean(candidatesKey));
+    setDetailsError(candidatesKey ? null : 'This order has no id to look up.');
+  }
+
+  const addressKey = `${deliveryCode || ''}::${addressRetry}`;
+  const [prevAddressKey, setPrevAddressKey] = useState(addressKey);
+  if (prevAddressKey !== addressKey) {
+    setPrevAddressKey(addressKey);
+    setAddressLoading(Boolean(deliveryCode));
+    setAddressError(null);
+    if (!deliveryCode) setAddress(null);
+  }
+
   const headerCode =
     order?.orderCode ||
     orderCode ||
@@ -321,6 +362,8 @@ const OrderDetailsModal = ({
   /* ------------------------------------------------------------------
      /Order/SalesOrderGet/{Orderid}
      Runs by itself. Tries each candidate until one returns actual items.
+     Cached + de-duplicated inside the thunk, so reopening this order
+     does not produce duplicate requests.
      ------------------------------------------------------------------ */
   useEffect(() => {
     let alive = true;
@@ -336,14 +379,7 @@ const OrderDetailsModal = ({
         })
       : [];
 
-    if (!list.length) {
-      setDetailsLoading(false);
-      setDetailsError('This order has no id to look up.');
-      return undefined;
-    }
-
-    setDetailsLoading(true);
-    setDetailsError(null);
+    if (!list.length) return undefined;
 
     (async () => {
       let lastError = null;
@@ -399,20 +435,13 @@ const OrderDetailsModal = ({
 
   /* ------------------------------------------------------------------
      /Order/GetOrderDeliveryAddress/{OrderCode}
-     Deliberately NOT chained to the details request: independent effect,
-     independent loading/error, never blocks the order lines.
+     Optional supplementary information: independent effect, independent
+     loading/error, never blocks the order lines or the totals.
      ------------------------------------------------------------------ */
   useEffect(() => {
-    if (!deliveryCode) {
-      setAddressLoading(false);
-      setAddress(null);
-      return undefined;
-    }
+    if (!deliveryCode) return undefined;
 
     let alive = true;
-
-    setAddressLoading(true);
-    setAddressError(null);
 
     dispatch(fetchOrderDeliveryAddress(deliveryCode))
       .then((result) => {
@@ -440,19 +469,85 @@ const OrderDetailsModal = ({
     };
   }, [dispatch, deliveryCode, addressRetry]);
 
-  const totalAmount = useMemo(
-    () =>
-      items.reduce(
-        (accumulator, item) =>
-          accumulator + toNumber(item?.total ?? item?.Total),
-        0
-      ),
-    [items]
-  );
+  /* --------------------- derived order information --------------------- */
+  /* Everything the list row already knows is available IMMEDIATELY; item
+     data enriches it once it arrives. */
+  const customerSource = items[0] || {};
 
-  const hasData =
-    !detailsLoading && !detailsError && items.length > 0;
+  const customerName =
+    pickText(order, 'fullName', 'FullName') ||
+    customerSource.fullName ||
+    customerSource.FullName ||
+    '';
 
+  const customerContact =
+    pickText(order, 'contactNumber', 'ContactNumber') ||
+    customerSource.contactNumber ||
+    customerSource.ContactNumber ||
+    '';
+
+  const customerEmail =
+    pickText(order, 'email', 'Email', 'customerEmail', 'CustomerEmail') ||
+    pickText(customerSource, 'email', 'Email', 'customerEmail', 'CustomerEmail') ||
+    '';
+
+  const customerAddressFromItems =
+    customerSource.address ?? customerSource.Address ?? '';
+
+  const orderDate =
+    customerSource.orderDate ??
+    customerSource.OrderDate ??
+    rowOrderDate;
+
+  const orderStatus =
+    pickText(order, 'orderCycle', 'OrderCycle') ||
+    pickText(customerSource, 'orderCycle', 'OrderCycle', 'cycleName', 'CycleName') ||
+    '';
+
+  const paymentMethod =
+    pickText(order, 'paymentMode', 'PaymentMode', 'paymentMethod', 'PaymentMethod') ||
+    pickText(customerSource, 'paymentMode', 'PaymentMode', 'paymentMethod', 'PaymentMethod') ||
+    '';
+
+  const totals = useMemo(() => {
+    const subtotal = items.reduce(
+      (accumulator, item) => accumulator + toNumber(item?.total ?? item?.Total),
+      0
+    );
+
+    // Optional fields — displayed only when the API actually provides them.
+    let discount = 0;
+    let hasDiscount = false;
+    let deliveryFee = 0;
+    let hasDeliveryFee = false;
+
+    items.forEach((item) => {
+      const d = item?.discount ?? item?.Discount ?? item?.productDiscount ?? item?.ProductDiscount;
+      if (d !== undefined && d !== null && d !== '' && Number.isFinite(Number(d))) {
+        discount += Number(d);
+        hasDiscount = true;
+      }
+      const f = item?.deliveryFee ?? item?.DeliveryFee ?? item?.shippingFee ?? item?.ShippingFee;
+      if (f !== undefined && f !== null && f !== '' && Number.isFinite(Number(f))) {
+        deliveryFee += Number(f);
+        hasDeliveryFee = true;
+      }
+    });
+
+    const rowFee = order?.deliveryFee ?? order?.DeliveryFee;
+    if (!hasDeliveryFee && rowFee !== undefined && rowFee !== null && rowFee !== '' && Number.isFinite(Number(rowFee))) {
+      deliveryFee = Number(rowFee);
+      hasDeliveryFee = true;
+    }
+
+    const total = subtotal - (hasDiscount ? discount : 0) + (hasDeliveryFee ? deliveryFee : 0);
+
+    return { subtotal, discount, hasDiscount, deliveryFee, hasDeliveryFee, total };
+  }, [items, order]);
+
+  const hasData = !detailsLoading && !detailsError && items.length > 0;
+
+  /* ------------------------------ actions ------------------------------ */
   const handlePrint = () => {
     const printContent = printRef.current;
 
@@ -490,16 +585,14 @@ const OrderDetailsModal = ({
         item.price ?? item.Price,
         item.total ?? item.Total,
       ]),
+      [],
+      ['Total Amount (₵)', totals.total],
     ];
 
     const worksheet = XLSX.utils.aoa_to_sheet(invoiceData);
     const workbook = XLSX.utils.book_new();
 
-    XLSX.utils.book_append_sheet(
-      workbook,
-      worksheet,
-      'Invoice'
-    );
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Invoice');
 
     const excelBuffer = XLSX.write(workbook, {
       bookType: 'xlsx',
@@ -525,453 +618,397 @@ const OrderDetailsModal = ({
     setAddressRetry((retry) => retry + 1);
   }, []);
 
-  /* ------------------------- delivery card ------------------------- */
-  const deliveryCardBody = addressLoading ? (
-    <Skeleton active paragraph={{ rows: 3 }} title={false} />
+  /* --------------------------- section bodies --------------------------- */
+  const deliveryAddressText = address?.address || customerAddressFromItems || '';
+
+  const deliveryBody = addressLoading ? (
+    <div className="space-y-3" role="status" aria-label="Loading delivery address">
+      <LineSkeleton w="w-40" />
+      <LineSkeleton w="w-32" />
+      <LineSkeleton w="w-48" />
+    </div>
   ) : addressError ? (
     <div className="text-sm text-gray-600">
-      <div className="text-red-600 mb-2">{addressError}</div>
-
-      <Button
-        size="small"
-        onClick={retryAddress}
-        icon={<RotateCcw className="w-3.5 h-3.5" />}
-      >
+      <div className="text-franko-red mb-2">{addressError}</div>
+      <button type="button" className="fk-btn-outline text-xs px-3 py-1.5" onClick={retryAddress}>
+        <RotateCcw size={13} aria-hidden="true" />
         Retry
-      </Button>
+      </button>
     </div>
-  ) : address ? (
-    <div className="space-y-3">
-      <div className="flex items-start space-x-3">
-        <User className="w-4 h-4 text-red-600 mt-1" />
-
-        <div>
-          <div className="text-sm text-gray-500">
-            Recipient Name
-          </div>
-          <div className="font-medium text-gray-900">
-            {address.recipientName || '—'}
-          </div>
-        </div>
-      </div>
-
-      <div className="flex items-start space-x-3">
-        <Phone className="w-4 h-4 text-red-600 mt-1" />
-
-        <div>
-          <div className="text-sm text-gray-500">Contact</div>
-          <div className="font-medium text-gray-900">
-            {address.recipientContactNumber || '—'}
-          </div>
-        </div>
-      </div>
-
-      <div className="flex items-start space-x-3">
-        <MapPin className="w-4 h-4 text-red-600 mt-1" />
-
-        <div>
-          <div className="text-sm text-gray-500">Address</div>
-          <div className="font-medium text-gray-900">
-            {address.address || '—'}
-          </div>
-        </div>
-      </div>
-
-      {address.orderNote && (
-        <div className="flex items-start space-x-3">
-          <Edit3 className="w-4 h-4 text-red-600 mt-1" />
-
-          <div>
-            <div className="text-sm text-gray-500">Note</div>
-            <div className="font-medium text-gray-900">
-              {address.orderNote}
-            </div>
-          </div>
-        </div>
-      )}
+  ) : address || deliveryAddressText ? (
+    <div className="space-y-4">
+      <Field icon={MapPin} label="Deliver to">
+        {deliveryAddressText}
+      </Field>
+      <Field icon={User} label="Recipient">
+        {address?.recipientName || customerName || ''}
+        {(address?.recipientContactNumber || customerContact) ? (
+          <span className="text-gray-500 font-normal">
+            {' · '}
+            {address?.recipientContactNumber || customerContact}
+          </span>
+        ) : null}
+      </Field>
+      {address?.orderNote ? (
+        <Field icon={StickyNote} label="Delivery note">
+          {address.orderNote}
+        </Field>
+      ) : null}
     </div>
   ) : (
-    <div className="text-gray-500 italic">
-      No delivery address available.
-    </div>
+    <p className="text-sm text-gray-400 italic">No delivery address available.</p>
   );
 
-  /* --------------------------- order items ------------------------- */
   const itemsSection = detailsLoading ? (
-    <div className="p-4">
-      <div className="flex items-center space-x-2 mb-4 text-gray-500 text-sm">
-        <Spin size="small" />
-        <span>Loading order items…</span>
-      </div>
-
-      <Skeleton active avatar paragraph={{ rows: 2 }} />
-      <Skeleton active avatar paragraph={{ rows: 2 }} />
+    <div className="space-y-4" role="status" aria-label="Loading order items">
+      {[0, 1].map((i) => (
+        <div key={i} className="flex gap-4 items-center">
+          <div className="fk-skeleton w-14 h-14 rounded-lg flex-shrink-0" aria-hidden="true" />
+          <div className="flex-1 space-y-2">
+            <LineSkeleton w="w-1/2" />
+            <LineSkeleton w="w-1/3" />
+          </div>
+          <LineSkeleton w="w-16" />
+        </div>
+      ))}
+      <p className="flex items-center gap-2 text-xs text-gray-400">
+        <RefreshCw size={12} className="animate-spin" aria-hidden="true" />
+        Loading order items…
+      </p>
     </div>
   ) : detailsError ? (
-    <div className="p-4">
-      <Alert
-        type="error"
-        showIcon
-        message="Could not load order details"
-        description={detailsError}
-        action={
-          <Button
-            size="small"
-            onClick={retryDetails}
-            icon={<RotateCcw className="w-4 h-4" />}
-          >
-            Retry
-          </Button>
-        }
-      />
+    <div className="rounded-lg bg-franko-red-lighter border border-franko-red-muted p-4" role="alert">
+      <p className="text-sm font-semibold text-franko-red">Could not load order details</p>
+      <p className="text-xs text-gray-600 mt-1">{String(detailsError)}</p>
+      <button type="button" className="fk-btn-outline text-xs px-3 py-1.5 mt-3" onClick={retryDetails}>
+        <RotateCcw size={13} aria-hidden="true" />
+        Retry
+      </button>
     </div>
   ) : items.length === 0 ? (
-    <div className="p-8">
-      <Empty
-        description={`No order details found for ${headerCode}.`}
-      />
+    <div className="fk-empty py-8">
+      <div className="fk-empty-icon">
+        <Package size={20} aria-hidden="true" />
+      </div>
+      <p className="fk-empty-title">No order details found</p>
+      <p className="fk-empty-text">Nothing was returned for order {headerCode}.</p>
     </div>
   ) : (
-    <div className="p-2 space-y-4">
-      {items.map((item, index) => {
-        const imagePath = item?.imagePath || item?.ImagePath;
+    <>
+      <ul className="divide-y divide-gray-100">
+        {items.map((item, index) => {
+          const imagePath = item?.imagePath || item?.ImagePath;
 
-        const imageUrl = imagePath
-          ? `${backendBaseURL}/Media/Products_Images/${String(
-              imagePath
-            )
-              .split('\\')
-              .pop()}`
-          : null;
+          const imageUrl = imagePath
+            ? `${backendBaseURL}/Media/Products_Images/${String(imagePath)
+                .split('\\')
+                .pop()}`
+            : null;
 
-        // Numeric tags such as "53274769" return an empty string
-        // and therefore will not be rendered.
-        const displayTag = getDisplayTag(item);
+          const displayTag = getDisplayTag(item);
+          const qty = item.quantity ?? item.Quantity;
+          const unitPrice = item.price ?? item.Price;
+          const lineTotal = item.total ?? item.Total;
 
-        return (
-          <div
-            key={item?.id || item?.Id || index}
-            className="rounded-lg p-2 hover:bg-gray-100 transition-colors"
-          >
-            <div className="flex space-x-4">
-              <div className="flex-shrink-0">
-                {imageUrl ? (
-                  <div className="w-20 h-20 bg-white rounded-lg overflow-hidden border border-gray-200 shadow-sm">
-                    <Image
-                      src={imageUrl}
-                      alt="Product"
-                      className="w-full h-full object-cover"
-                      preview={false}
-                    />
-                  </div>
-                ) : (
-                  <div className="w-20 h-20 bg-gray-200 rounded-lg flex items-center justify-center">
-                    <Package className="w-8 h-8 text-gray-400" />
-                  </div>
-                )}
-              </div>
+          return (
+            <li
+              key={item?.id || item?.Id || index}
+              className="flex gap-4 py-3.5 items-center"
+            >
+              {imageUrl ? (
+                <div className="w-14 h-14 bg-white rounded-lg overflow-hidden border border-gray-200 flex-shrink-0">
+                  <Image
+                    src={imageUrl}
+                    alt={item.productName ?? item.ProductName ?? 'Product'}
+                    className="w-full h-full object-cover"
+                    preview={false}
+                    placeholder={
+                      <div className="w-14 h-14 fk-skeleton" aria-hidden="true" />
+                    }
+                  />
+                </div>
+              ) : (
+                <div className="w-14 h-14 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                  <Package size={20} className="text-gray-400" aria-hidden="true" />
+                </div>
+              )}
 
               <div className="flex-1 min-w-0">
-                <h4 className="text-md font-semibold text-gray-900 mb-1">
+                <h4 className="text-[15px] font-semibold text-gray-900 truncate">
                   {item.productName ?? item.ProductName}
                 </h4>
-
-                {/* Show only meaningful, non-numeric tags. */}
-                {displayTag && (
-                  <div className="mb-2">
-                    <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
-                      Tag: {displayTag}
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {qty} × {formatCedis(unitPrice)}
+                  {displayTag && (
+                    <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-medium text-amber-700 ml-2">
+                      {displayTag}
                     </span>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-                  <div>
-                    <div className="text-sm text-gray-600">
-                      Quantity
-                    </div>
-                    <div className="font-medium text-gray-900">
-                      {item.quantity ?? item.Quantity}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="text-sm text-gray-600">
-                      Unit Price
-                    </div>
-                    <div className="font-medium text-gray-900">
-                      ₵{formatPrice(item.price ?? item.Price)}.00
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="text-sm text-gray-600">
-                      Total
-                    </div>
-                    <div className="font-bold text-red-600 text-lg">
-                      ₵{formatPrice(item.total ?? item.Total)}.00
-                    </div>
-                  </div>
-                </div>
+                  )}
+                </p>
               </div>
-            </div>
-          </div>
-        );
-      })}
-    </div>
+
+              <p className="text-[15px] font-semibold text-gray-900 whitespace-nowrap tabular-nums">
+                {formatCedis(lineTotal)}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="flex items-center justify-between border-t border-gray-100 mt-1 pt-3.5 text-sm">
+        <span className="text-gray-500">
+          Items subtotal · {items.length} item{items.length === 1 ? '' : 's'}
+        </span>
+        <span className="font-semibold text-gray-900 tabular-nums">
+          {formatCedis(totals.subtotal)}
+        </span>
+      </div>
+    </>
   );
 
-  const customerSource = items[0] || {};
-
-  const customerName =
-    customerSource.fullName ?? customerSource.FullName;
-
-  const customerContact =
-    customerSource.contactNumber ?? customerSource.ContactNumber;
-
-  const customerAddress =
-    customerSource.address ?? customerSource.Address;
-
-  const orderDate =
-    customerSource.orderDate ??
-    customerSource.OrderDate ??
-    rowOrderDate;
+  /* The hero amount — shown in the header, the Order Summary and the footer */
+  const totalAmountNode = detailsLoading ? (
+    <div className="fk-skeleton h-6 w-24" aria-hidden="true" />
+  ) : (
+    <span className={`tabular-nums ${hasData ? '' : 'text-gray-400'}`}>
+      {hasData ? formatCedis(totals.total) : '—'}
+    </span>
+  );
 
   return (
     <Modal
       open
       onCancel={onClose}
       footer={null}
-      width={900}
+      width={860}
       className="modern-order-modal"
-      style={{ top: 20 }}
+      style={{ top: 24 }}
       destroyOnClose
       maskClosable
       closeIcon={
-        <X className="w-5 h-5 text-gray-500 hover:text-red-500 transition-colors cursor-pointer" />
+        <X className="w-5 h-5 text-gray-400 hover:text-franko-red transition-colors cursor-pointer" />
       }
     >
       <div className="bg-white">
         {/* Header — rendered immediately from the row we already have */}
-        <div className="bg-gradient-to-r from-green-300 to-green-400 px-4 py-2 text-white">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="bg-white/20 p-2 rounded-lg">
-                <FileText className="w-6 h-6" />
-              </div>
-
-              <div>
-                <h2 className="text-xl font-bold">
-                  Order Details
-                </h2>
-
-                <div className="flex items-center space-x-2 text-green-100 text-sm">
-                  <Clock className="w-4 h-4" />
-                  <span>
-                    {orderDate
-                      ? new Date(orderDate).toLocaleString()
-                      : '—'}
-                  </span>
-                </div>
-              </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 px-7 pt-6 pb-5 border-b border-gray-100">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-franko-green text-white flex items-center justify-center flex-shrink-0">
+              <FileText size={21} aria-hidden="true" />
             </div>
-
-            <div className="text-right">
-              <div className="text-green-100 text-sm">
-                Order Code
-              </div>
-              <div className="font-mono text-lg">
-                {headerCode}
+            <div className="min-w-0">
+              <h2 className="text-xl font-bold text-gray-900 leading-tight tracking-tight">
+                Order Details
+              </h2>
+              <div className="flex items-center gap-1.5 text-gray-500 text-[13px] mt-1 flex-wrap">
+                <span className="font-mono font-semibold text-gray-700">#{headerCode}</span>
+                <span aria-hidden="true">·</span>
+                <Clock size={13} aria-hidden="true" />
+                <span>{formatDateTime(orderDate)}</span>
               </div>
             </div>
           </div>
+
+<div className="flex items-center gap-5">
+  {orderStatus ? (
+    <div className="flex flex-col items-start gap-1.5">
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold ${statusToneClass(orderStatus)}`}
+      >
+        <span
+          className="w-1.5 h-1.5 rounded-full bg-current"
+          aria-hidden="true"
+        />
+        {orderStatus}
+      </span>
+
+      {paymentMethod ? (
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+          {paymentMethod}
+        </span>
+      ) : detailsLoading ? (
+        <LineSkeleton w="w-20" />
+      ) : null}
+    </div>
+  ) : null}
+
+  <div className="pl-5 border-l border-gray-200 text-right">
+    <p className="text-[11px] uppercase tracking-[0.08em] text-gray-400 font-semibold">
+      Total Amount
+    </p>
+    <p className="text-2xl font-bold text-franko-green leading-tight mt-0.5">
+      {totalAmountNode}
+    </p>
+  </div>
+</div>
         </div>
 
-        {/* Content */}
+        {/* Content — one clean surface, sections divided by hairlines */}
         <div
-          className="max-h-[70vh] overflow-y-auto p-6 space-y-6"
+          className="max-h-[68vh] overflow-y-auto px-7 py-6 space-y-6"
           style={{ scrollbarWidth: 'thin' }}
         >
-          {/* Customer & Delivery Info Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Customer Information */}
-            <div className="bg-green-50 border border-green-200 rounded-xl p-5">
-              <div className="flex items-center space-x-2 mb-2">
-                <div className="bg-green-500 p-2 rounded-lg">
-                  <User className="w-4 h-4 text-white" />
-                </div>
-
-                <h3 className="text-md font-semibold text-green-800">
-                  Customer/Agent Information
-                </h3>
+          {/* Contact + delivery — side by side */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 gap-y-6">
+            <section>
+              <SectionLabel icon={User}>Customer Information</SectionLabel>
+              <div className="space-y-4">
+                <Field icon={User} label="Full name">
+                  {customerName || (detailsLoading ? <LineSkeleton w="w-28" /> : '')}
+                </Field>
+                <Field icon={Phone} label="Phone number">
+                  {customerContact || (detailsLoading ? <LineSkeleton w="w-24" /> : '')}
+                </Field>
+                <Field icon={Mail} label="Email address">
+                  {customerEmail || (detailsLoading ? <LineSkeleton w="w-32" /> : '')}
+                </Field>
               </div>
+            </section>
 
-              {detailsLoading ? (
-                <Skeleton
-                  active
-                  paragraph={{ rows: 3 }}
-                  title={false}
-                />
-              ) : (
-                <div className="space-y-3">
-                  <div className="flex items-start space-x-3">
-                    <User className="w-4 h-4 text-green-600 mt-1" />
-
-                    <div>
-                      <div className="text-sm text-gray-500">
-                        Name
-                      </div>
-                      <div className="font-medium text-gray-900">
-                        {customerName || '—'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start space-x-3">
-                    <Phone className="w-4 h-4 text-green-600 mt-1" />
-
-                    <div>
-                      <div className="text-sm text-gray-500">
-                        Contact
-                      </div>
-                      <div className="font-medium text-gray-900">
-                        {customerContact || '—'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start space-x-3">
-                    <MapPin className="w-4 h-4 text-green-600 mt-1" />
-
-                    <div>
-                      <div className="text-sm text-gray-500">
-                        Address
-                      </div>
-                      <div className="font-medium text-gray-900">
-                        {customerAddress || '—'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Delivery Address */}
-            <div className="bg-red-50 border border-red-200 rounded-xl p-5">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center space-x-2">
-                  <div className="bg-red-500 p-2 rounded-lg">
-                    <Truck className="w-4 h-4 text-white" />
-                  </div>
-
-                  <h3 className="text-md font-semibold text-red-800">
-                    Delivery Address
-                  </h3>
-                </div>
-
-                {!addressLoading &&
-                  !addressError &&
-                  address && (
+            <section>
+              <SectionLabel
+                icon={Truck}
+                extra={
+                  !addressLoading && !addressError && address ? (
                     <Tooltip title="Reload address">
                       <button
                         type="button"
                         onClick={retryAddress}
-                        className="text-red-400 hover:text-red-600"
+                        className="text-gray-400 hover:text-franko-red transition-colors"
                         aria-label="Reload address"
                       >
-                        <RotateCcw className="w-4 h-4" />
+                        <RotateCcw size={14} />
                       </button>
                     </Tooltip>
-                  )}
-              </div>
-
-              {deliveryCardBody}
-            </div>
+                  ) : null
+                }
+              >
+                Delivery Details
+              </SectionLabel>
+              {deliveryBody}
+            </section>
           </div>
 
-          {/* Order Items */}
-          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-            <div className="bg-gray-50 px-4 py-2 border-b border-gray-200">
-              <div className="flex items-center space-x-2">
-                <div className="bg-gray-600 p-2 rounded-lg">
-                  <ShoppingCart className="w-4 h-4 text-white" />
-                </div>
+          <Divider />
 
-                <h3 className="text-lg font-semibold text-gray-600">
-                  Order Items
-                </h3>
 
-                {!detailsLoading && !detailsError && (
-                  <span className="bg-green-100 text-green-700 px-2 py-1 rounded-full text-sm font-medium">
-                    {items.length} item
-                    {items.length === 1 ? '' : 's'}
+
+          {/* Order items */}
+          <section>
+            <SectionLabel
+              icon={ShoppingCart}
+              extra={
+                !detailsLoading && !detailsError ? (
+                  <span className="text-xs font-medium text-gray-500 bg-gray-100 rounded-full px-2.5 py-0.5">
+                    {items.length} item{items.length === 1 ? '' : 's'}
                   </span>
-                )}
-              </div>
-            </div>
-
+                ) : null
+              }
+            >
+              Order Items
+            </SectionLabel>
             {itemsSection}
-          </div>
+          </section>
 
-          {/* Total — only once the items are actually here */}
-          {hasData && (
-            <div className="bg-red-50 border border-red-500 rounded-xl p-2 shadow-sm">
-              <div className="flex items-center justify-end">
-                <div className="flex items-center space-x-3">
-                  <div className="bg-red-100 p-2 rounded-lg">
-                    <CreditCard className="w-5 h-5 text-red-500" />
-                  </div>
+          <Divider />
 
-                  <div className="text-right">
-                    <div className="text-xs text-red-300 font-semibold">
-                      Grand Total
-                    </div>
-                    <div className="text-xl font-bold text-red-600">
-                      ₵{formatPrice(totalAmount)}.00
-                    </div>
-                  </div>
-                </div>
+          {/* Order summary — invoice style */}
+          <section>
+            <SectionLabel icon={Banknote}>Order Summary</SectionLabel>
+            {detailsLoading ? (
+              <div className="space-y-2.5 max-w-xs ml-auto" role="status" aria-label="Loading order summary">
+                <LineSkeleton w="w-full" />
+                <LineSkeleton w="w-full" />
+                <LineSkeleton w="w-2/3" />
               </div>
-            </div>
-          )}
+            ) : (
+              <dl className="text-[15px] space-y-2.5 max-w-xs ml-auto">
+                <div className="flex items-center justify-between gap-8">
+                  <dt className="text-gray-500">Subtotal</dt>
+                  <dd className="font-medium text-gray-900 tabular-nums">
+                    {hasData ? formatCedis(totals.subtotal) : '—'}
+                  </dd>
+                </div>
+                {totals.hasDeliveryFee && (
+                  <div className="flex items-center justify-between gap-8">
+                    <dt className="text-gray-500">Delivery fee</dt>
+                    <dd className="font-medium text-gray-900 tabular-nums">
+                      {formatCedis(totals.deliveryFee)}
+                    </dd>
+                  </div>
+                )}
+                {totals.hasDiscount && totals.discount > 0 && (
+                  <div className="flex items-center justify-between gap-8">
+                    <dt className="text-gray-500">Discount</dt>
+                    <dd className="font-medium text-franko-red tabular-nums">
+                      −{formatCedis(totals.discount)}
+                    </dd>
+                  </div>
+                )}
+                <div className="border-t border-gray-200 pt-3 mt-1 flex items-center justify-between gap-8">
+                  <dt className="font-semibold text-gray-900">Total Amount</dt>
+                  <dd className={`text-2xl font-bold tabular-nums ${hasData ? 'text-franko-green' : 'text-gray-400'}`}>
+                    {hasData ? formatCedis(totals.total) : '—'}
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </section>
         </div>
 
-        {/* Footer Actions */}
-        <div className="border-t border-gray-200 px-6 py-4 bg-gray-50">
-          <div className="flex flex-wrap gap-3 justify-end">
-            <Button
-              onClick={exportToExcel}
-              disabled={!hasData}
-              className="flex items-center space-x-2 bg-green-500 hover:bg-green-600 border-green-500 hover:border-green-600 text-white font-medium"
-              size="large"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export Excel</span>
-            </Button>
+        {/* Order actions — total stays visible next to the buttons */}
+        <div className="border-t border-gray-100 px-7 py-4 bg-white rounded-b-xl">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2.5">
+              <span className="text-[11px] uppercase tracking-[0.08em] text-gray-400 font-semibold">
+                Total Amount
+              </span>
+              <span className="text-xl font-bold text-franko-green">
+                {totalAmountNode}
+              </span>
+            </div>
 
-            <Button
-              onClick={handlePrint}
-              disabled={!hasData}
-              className="flex items-center space-x-2 bg-red-500 hover:bg-red-600 border-red-500 hover:border-red-600 text-white font-medium"
-              size="large"
-            >
-              <Printer className="w-4 h-4" />
-              <span>Print Invoice</span>
-            </Button>
-
-            <Button
-              onClick={onClose}
-              size="large"
-              className="flex items-center space-x-2 border-gray-300 text-gray-700 hover:border-gray-400 hover:text-gray-800 font-medium"
-            >
-              <X className="w-4 h-4" />
-              <span>Close</span>
-            </Button>
+            <div className="flex flex-wrap gap-2.5 justify-end">
+              {typeof onUpdateStatus === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateStatus(order)}
+                  disabled={!order}
+                  className="fk-btn-outline"
+                >
+                  <PencilLine size={15} aria-hidden="true" />
+                  Update Status
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={exportToExcel}
+                disabled={!hasData}
+                className="fk-btn-primary"
+              >
+                <Download size={15} aria-hidden="true" />
+                Export Excel
+              </button>
+              <button
+                type="button"
+                onClick={handlePrint}
+                disabled={!hasData}
+                className="fk-btn-danger"
+              >
+                <Printer size={15} aria-hidden="true" />
+                Print Invoice
+              </button>
+              <button type="button" onClick={onClose} className="fk-btn-outline">
+                <X size={15} aria-hidden="true" />
+                Close
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Hidden Printable Invoice */}
+      {/* Hidden Printable Invoice (unchanged) */}
       {hasData && (
         <div ref={printRef} style={{ display: 'none' }}>
           <PrintableInvoice
@@ -982,13 +1019,12 @@ const OrderDetailsModal = ({
         </div>
       )}
 
-      {/* Plain <style> instead of <style jsx> — styled-jsx only works when the
-          build supports it (Next.js, or the styled-jsx babel plugin). */}
       <style>{`
         .modern-order-modal .ant-modal-content {
-          border-radius: 12px;
+          border-radius: 16px;
           overflow: hidden;
           box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+          padding: 0;
         }
 
         .modern-order-modal .ant-modal-header {
@@ -1005,16 +1041,16 @@ const OrderDetailsModal = ({
         }
 
         .modern-order-modal ::-webkit-scrollbar-track {
-          background: #f1f1f1;
+          background: transparent;
         }
 
         .modern-order-modal ::-webkit-scrollbar-thumb {
-          background: #10b981;
+          background: #d1d5db;
           border-radius: 3px;
         }
 
         .modern-order-modal ::-webkit-scrollbar-thumb:hover {
-          background: #059669;
+          background: #9ca3af;
         }
       `}</style>
     </Modal>

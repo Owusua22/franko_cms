@@ -122,9 +122,7 @@ const AdminShowroom = () => {
 
   // Keep the page number valid when the list shrinks after a refresh.
   const totalPages = Math.max(1, Math.ceil((showrooms?.length || 0) / showroomsPerPage));
-  useEffect(() => {
-    if (currentPage > totalPages) setCurrentPage(totalPages);
-  }, [currentPage, totalPages]);
+  const safeCurrentPage = Math.min(currentPage, totalPages);
 
   const onFinish = (values) => {
     const showRoomID = currentShowroom ? currentShowroom.showRoomID : uuidv4();
@@ -210,7 +208,7 @@ const AdminShowroom = () => {
     };
   });
 
-  const indexOfLastShowroom = currentPage * showroomsPerPage;
+  const indexOfLastShowroom = safeCurrentPage * showroomsPerPage;
   const indexOfFirstShowroom = indexOfLastShowroom - showroomsPerPage;
   const currentShowrooms = showroomsWithBrandNames.slice(
     indexOfFirstShowroom,
@@ -374,14 +372,14 @@ const AdminShowroom = () => {
           <Row align="middle" justify="space-between">
             <Col>
               <Space size="large">
-                <div className="p-3 bg-green-200 bg-opacity-20 rounded-md">
-                  <ShopOutlined className="text-xl text-green-500" />
+                <div className="p-3 bg-franko-green-light rounded-lg">
+                  <ShopOutlined className="text-xl text-franko-green" />
                 </div>
                 <div>
-                  <Title level={4} className="!text-gray-800 !mb-0">
-                    Showroom Management
+                  <Title level={4} className="!text-gray-900 !mb-0">
+                    Showroom
                   </Title>
-                  <Text className="text-red-600">
+                  <Text type="secondary">
                     Manage showrooms and brand displays
                   </Text>
                 </div>

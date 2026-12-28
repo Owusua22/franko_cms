@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   Table,
@@ -161,6 +161,8 @@ const AdvertisementPage = () => {
           <img
             src={imageUrl}
             alt="Ad"
+            loading="lazy"
+            decoding="async"
             style={{ width: 60, height: 60, objectFit: "cover", borderRadius: 8, cursor: "pointer" }}
             onClick={() => handleImageClick(imageUrl)}
           />
@@ -183,11 +185,14 @@ const AdvertisementPage = () => {
   ];
 
   return (
-    <div className="p-6">
-      <h2 className="text-2xl font-bold mb-4">Manage Advertisements</h2>
+    <div className="animate-fade-in">
+      <div className="mb-5">
+        <h1 className="fk-page-title">Banners & Advertisements</h1>
+        <p className="fk-page-subtitle">Manage the promotional banners shown across the store</p>
+      </div>
 
       {/* TOP BAR */}
-      <div className="mb-4 flex gap-4">
+      <div className="mb-4 flex flex-wrap gap-3">
         <Select value={selectedAdsName} onChange={setSelectedAdsName} style={{ width: 250 }}>
           {adOptions.map((option) => (
             <Option key={option} value={option}>{option}</Option>
@@ -256,7 +261,7 @@ const AdvertisementPage = () => {
           setSelectedAd(null);
           editForm.resetFields();
         }}
-        destroyOnClose
+        destroyOnHidden
         maskClosable={false}
       >
         <Form form={editForm} layout="vertical" onFinish={handleEdit}>

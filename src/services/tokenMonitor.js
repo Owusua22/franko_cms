@@ -37,9 +37,13 @@ class TokenMonitor {
   }
 
   ensureActivityKeys() {
-    const now = Date.now();
-    if (!localStorage.getItem("loginTime")) localStorage.setItem("loginTime", String(now));
-    if (!localStorage.getItem("lastActivity")) localStorage.setItem("lastActivity", String(now));
+    try {
+      const now = Date.now();
+      if (!localStorage.getItem("loginTime")) localStorage.setItem("loginTime", String(now));
+      if (!localStorage.getItem("lastActivity")) localStorage.setItem("lastActivity", String(now));
+    } catch (e) {
+      console.error("Failed initializing activity keys", e);
+    }
   }
 
   start() {
@@ -85,43 +89,81 @@ class TokenMonitor {
     this.activityHandler = null;
   }
 
-  getAccessTokenFromStorage() {
-    const raw = localStorage.getItem("user");
-    if (!raw) return null;
+  getStoredUser() {
     try {
-      const user = typeof raw === "string" ? JSON.parse(raw) : raw;
-      return user?.accessToken || null;
+      const raw = localStorage.getItem("user");
+      if (!raw) return null;
+      return typeof raw === "string" ? JSON.parse(raw) : raw;
     } catch {
       return null;
     }
   }
 
+  getAccessTokenFromStorage() {
+    return this.getStoredUser()?.accessToken || null;
+  }
+
   isInactive() {
-    const loginTime = Number(localStorage.getItem("loginTime") || 0);
-    const lastActivity = Number(localStorage.getItem("lastActivity") || 0);
-    const last = lastActivity || loginTime || Date.now();
-    return Date.now() - last >= this.INACTIVITY_TIMEOUT;
+    try {
+      const loginTime = Number(localStorage.getItem("loginTime") || 0);
+      const lastActivity = Number(localStorage.getItem("lastActivity") || 0);
+      const last = lastActivity || loginTime || Date.now();
+      return Date.now() - last >= this.INACTIVITY_TIMEOUT;
+    } catch {
+      return false;
+    }
+  }
+
+  /* Record that the session was expired by the monitor. Persisted so a
+     page reload cannot immediately expire the session again (loop guard). */
+  expireSessionOnce() {
+    try {
+      const last = Number(sessionStorage.getItem("franko_session_expired_at") || 0);
+      if (Date.now() - last < 60 * 1000) {
+        /* Already expired less than a minute ago — never do it twice. */
+        return;
+      }
+      sessionStorage.setItem("franko_session_expired_at", String(Date.now()));
+    } catch {
+      /* sessionStorage unavailable — continue, cleanup() below still limits repeats */
+    }
+    if (this.onSessionExpired) this.onSessionExpired();
+    this.cleanup();
   }
 
   async checkNow() {
     if (this.isRefreshing) return;
 
-    const token = this.getAccessTokenFromStorage();
+    const stored = this.getStoredUser();
+    const token = stored?.accessToken || null;
     if (!token) return;
 
+    /* isTokenExpired() only reports true for a *decodable* JWT whose exp
+       is in the past — opaque/undecodable tokens are never treated as
+       expired (the server's 401 remains the source of truth). */
     const expired = isTokenExpired(token);
     if (!expired) return;
 
     const inactive = this.isInactive();
 
     if (inactive) {
-      // token expired + inactive => logout + redirect
-      if (this.onSessionExpired) this.onSessionExpired();
-      this.cleanup();
+      // token expired + inactive => logout + redirect (once per minute max)
+      this.expireSessionOnce();
       return;
     }
 
-    // token expired + active => silent refresh
+    // token expired + active => try a silent refresh, but only when a
+    // refresh token actually exists. Previously the refresh helper logged
+    // the user out whenever no refresh token was stored, which kicked
+    // active users to the login page again and again ("flashing login").
+    const refreshToken = stored?.refreshToken;
+    if (!refreshToken || typeof refreshToken !== "string" || refreshToken.trim() === "") {
+      /* Nothing to refresh with — keep the user signed in. If the token is
+         truly dead, the next API call gets a 401 and handleUnauthorized()
+         performs ONE clean redirect to the login page. */
+      return;
+    }
+
     if (!this.onSilentRefresh) return;
 
     try {
@@ -129,8 +171,7 @@ class TokenMonitor {
       await this.onSilentRefresh();
     } catch (e) {
       console.error("Silent refresh failed, expiring session", e);
-      if (this.onSessionExpired) this.onSessionExpired();
-      this.cleanup();
+      this.expireSessionOnce();
     } finally {
       this.isRefreshing = false;
     }

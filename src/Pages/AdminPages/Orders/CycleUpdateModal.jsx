@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState } from "react";
 import {
   Dialog,
   DialogTitle,
@@ -40,14 +40,16 @@ const CYCLE_OPTIONS = [
 const CycleUpdateModal = ({ open, onClose, orderId, currentCycle, onUpdated }) => {
   const dispatch = useDispatch();
   const [cycleName, setCycleName] = useState(currentCycle || "");
+  const [prevCurrentCycle, setPrevCurrentCycle] = useState(currentCycle);
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
+  if (prevCurrentCycle !== currentCycle) {
+    setPrevCurrentCycle(currentCycle);
     setCycleName(currentCycle || "");
-  }, [currentCycle]);
+  }
 
   const handleUpdate = async () => {
-    if (!cycleName || !orderId) return;
+    if (loading || !cycleName || !orderId) return;
 
     setLoading(true);
 

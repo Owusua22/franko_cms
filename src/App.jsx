@@ -29,7 +29,9 @@ const AdminProducts = lazy(() => import("./Pages/AdminPages/Products/AdminProduc
 const Adminbrands = lazy(() => import("./Pages/AdminPages/Adminbrands"));
 const AdminCategory = lazy(() => import("./Pages/AdminPages/AdminCategory"));
 const AdminShowroom = lazy(() => import("./Pages/AdminPages/AdminShowroom"));
-const BranchProductsPage = lazy(() => import("./Pages/AdminPages/BranchProductsPage"));
+const AdminUsers = lazy(() => import("./Pages/AdminPages/Users"));
+// NOTE: "Branch Products" page was removed from the admin frontend.
+// Branch management functionality elsewhere in the app is untouched.
 
 const FulfilmentsDashboard = lazy(() =>
   import("./Pages/Fulfilments/FulfilmentPage/FulfilmentsDashboard")
@@ -92,7 +94,7 @@ const sections = [
       { path: "categories", page: AdminCategory },
       { path: "showroom", page: AdminShowroom },
       { path: "banner", page: AdvertisementPage },
-      { path: "branch-products", page: BranchProductsPage },
+      { path: "users", page: AdminUsers },
     ],
   },
   {
@@ -176,8 +178,26 @@ const PageLoader = ({ label = "Loading page..." }) => (
 /* Sends a user to login while REMEMBERING where they were trying to go, so
    after authentication they can be returned to that page instead of the
    dashboard (see FIX-NOTES.md). */
+const KNOWN_SECTION_PREFIXES = ["/admin", "/fulfillment", "/content", "/dev", "/digi"];
+
 const RedirectToLogin = () => {
   const location = useLocation();
+  /* Persist the attempted URL so it survives hard redirects — but only for
+     real app sections, so junk URLs can never create a redirect loop. */
+  try {
+    const target = `${location.pathname}${location.search || ""}`;
+    if (
+      target &&
+      target !== "/admin/login" &&
+      KNOWN_SECTION_PREFIXES.some(
+        (prefix) => location.pathname === prefix || location.pathname.startsWith(`${prefix}/`)
+      )
+    ) {
+      window.sessionStorage.setItem("franko_return_to", target);
+    }
+  } catch {
+    /* ignore */
+  }
   return (
     <Navigate
       to="/admin/login"
@@ -191,14 +211,17 @@ const RedirectToLogin = () => {
 function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const dispatch = useDispatch();
-  const location = useLocation();
 
   /* Initialize Token Monitor */
   useEffect(() => {
     const handleRefresh = () => silentUserTokenRefresh(dispatch);
     const handleLogout = () => dispatch(logoutUser());
 
-    tokenMonitor.init(dispatch, handleRefresh, handleLogout);
+    tokenMonitor.init({
+      dispatch,
+      onSilentRefresh: handleRefresh,
+      onSessionExpired: handleLogout,
+    });
 
     return () => tokenMonitor.cleanup();
   }, [dispatch]);
@@ -258,6 +281,12 @@ function App() {
             {pages.map(({ path: pagePath, page: Page }) => (
               <Route key={pagePath} path={pagePath} element={<Page />} />
             ))}
+            {/* Unknown paths inside a section (e.g. the removed
+                /admin/branch-products) -> section default page, matching the
+                behaviour of the old in-layout switches. Absolute path: a
+                relative "dashboard" would resolve against the unknown URL and
+                loop forever. */}
+            <Route path="*" element={<Navigate to={`${path}/${index}`} replace />} />
           </Route>
         ))}
 

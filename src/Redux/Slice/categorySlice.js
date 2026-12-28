@@ -1,5 +1,8 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axiosInstance from "./AxiosInstance";
+import { cachedFetch, invalidateCache, cacheKeys } from "../../utils/requestCache";
+
+const CATEGORIES_TTL_MS = 5 * 60 * 1000;
 
 /* ===========================
    ASYNC THUNKS (via Lambda)
@@ -9,12 +12,18 @@ export const fetchCategories = createAsyncThunk(
   "Category/fetchCategories",
   async (_, { rejectWithValue }) => {
     try {
-      const response = await axiosInstance.get("/", {
-        params: {
-          endpoint: "/Category/Category-Get",
+      return await cachedFetch(
+        cacheKeys.categories(),
+        async () => {
+          const response = await axiosInstance.get("/", {
+            params: {
+              endpoint: "/Category/Category-Get",
+            },
+          });
+          return response.data;
         },
-      });
-      return response.data;
+        { ttlMs: CATEGORIES_TTL_MS }
+      );
     } catch (error) {
       return rejectWithValue(
         error.response?.data || "Failed to fetch categories"
@@ -36,6 +45,7 @@ export const addCategory = createAsyncThunk(
           },
         }
       );
+      invalidateCache(cacheKeys.categories());
       return response.data;
     } catch (error) {
   
@@ -59,6 +69,7 @@ export const updateCategory = createAsyncThunk(
           },
         }
       );
+      invalidateCache(cacheKeys.categories());
       return response.data;
     } catch (error) {
 

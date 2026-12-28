@@ -86,7 +86,7 @@ const loadCartFromLocalStorage = () => {
   try {
     const savedCart = localStorage.getItem(CART_KEY);
     if (!savedCart) return [];
-    const parsed = JSON.parse(savedCart);
+    const parsed = typeof savedCart === "string" ? JSON.parse(savedCart) : savedCart;
     return Array.isArray(parsed) ? parsed.map(normalizeFromStorage) : [];
   } catch {
     return [];
@@ -114,9 +114,11 @@ const getOrCreateCartId = () => {
    INITIAL STATE
 =========================== */
 
+const hydratedCart = loadCartFromLocalStorage();
+
 const initialState = {
-  cart: loadCartFromLocalStorage(),
-  totalItems: loadCartFromLocalStorage().reduce(
+  cart: hydratedCart,
+  totalItems: hydratedCart.reduce(
     (total, item) => total + (item.quantity || 1),
     0
   ),
@@ -238,12 +240,6 @@ export const getCartById = createAsyncThunk(
             knownPriceMap[item.productId] = item.unitPrice;
           }
         });
-
-        response.data.forEach((item, i) => {
-          const pid = item.productId || item.ProductId;
-       
-        });
-    
 
         return response.data.map((item) => {
           const pid = item.productId || item.ProductId;

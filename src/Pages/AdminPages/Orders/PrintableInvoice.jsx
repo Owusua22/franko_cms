@@ -5,20 +5,33 @@ import logo from "../../../assets/frankoIcon.png";
 const { Title, Text } = Typography;
 
 const formatPrice = (amount) => {
-  return amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const num = Number(amount);
+  return Number.isFinite(num)
+    ? String(num).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+    : "0";
+};
+
+const formatDate = (value) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
 
 const PrintableInvoice = React.forwardRef(({ orderId, salesOrder, deliveryAddress }, ref) => {
   const backendBaseURL = 'https://cms.frankotrading.com/';
-  const customer = salesOrder[0];
-  const totalAmount = salesOrder.reduce((acc, order) => acc + order.total, 0);
+  const items = Array.isArray(salesOrder) ? salesOrder : [];
+  const customer = items[0] || {};
+  const totalAmount = items.reduce(
+    (acc, order) => acc + (Number(order?.total) || 0),
+    0
+  );
   const subAmount = totalAmount;
   const discount = "0";
   const shippingFee = "0"; // Example shipping fee
-  const address = deliveryAddress?.[0] || {};
+  const address = Array.isArray(deliveryAddress) ? (deliveryAddress[0] || {}) : (deliveryAddress || {});
 
   const invoiceDate = new Date();
-  const orderDate = new Date(customer?.orderDate || Date.now());
 
   return (
     <div
@@ -65,9 +78,9 @@ const PrintableInvoice = React.forwardRef(({ orderId, salesOrder, deliveryAddres
           <br />
           <Text>Order No: {orderId}</Text>
           <br />
-          <Text>Order Date: {orderDate.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}</Text>
+          <Text>Order Date: {customer.orderDate ? formatDate(customer.orderDate) : formatDate(invoiceDate)}</Text>
 <br />
-<Text>Invoice Print Date: {invoiceDate.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}</Text>
+<Text>Invoice Print Date: {formatDate(invoiceDate)}</Text>
 
         </div>
 
@@ -101,23 +114,33 @@ const PrintableInvoice = React.forwardRef(({ orderId, salesOrder, deliveryAddres
           </tr>
         </thead>
         <tbody>
-          {salesOrder.map((order, index) => (
-            <tr key={index} style={{ borderBottom: '1px solid #ddd' }}>
+          {items.map((order, index) => {
+            const imageFile = typeof order?.imagePath === 'string'
+              ? order.imagePath.split('\\').pop()
+              : '';
+            return (
+            <tr
+              key={order?._id || order?.id || `${order?.productName || 'item'}-${index}`}
+              style={{ borderBottom: '1px solid #ddd' }}
+            >
               <td style={{ padding: '10px', border: '1px solid #ddd' }}>{index + 1}</td>
               <td style={{ padding: '10px', border: '1px solid #ddd' }}>
-                <Image
-                  src={`${backendBaseURL}/Media/Products_Images/${order?.imagePath?.split('\\').pop()}`}
-                  alt="Product"
-                  style={{ width: '50px', height: '50px', objectFit: 'cover' }}
-                  preview={false}
-                />
+                {imageFile ? (
+                  <Image
+                    src={`${backendBaseURL}Media/Products_Images/${imageFile}`}
+                    alt="Product"
+                    style={{ width: '50px', height: '50px', objectFit: 'cover' }}
+                    preview={false}
+                  />
+                ) : null}
               </td>
               <td style={{ padding: '10px', border: '1px solid #ddd' }}>{order.productName}</td>
               <td style={{ padding: '10px', border: '1px solid #ddd' }}>{order.quantity}</td>
               <td style={{ padding: '10px', border: '1px solid #ddd' }}>₵{formatPrice(order.price)}.00</td>
               <td style={{ padding: '10px', border: '1px solid #ddd' }}>₵{formatPrice(order.total)}.00</td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
 

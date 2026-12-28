@@ -1,4 +1,5 @@
 // src/Redux/Slice/userSlice.js
+import { cachedFetch, cacheKeys } from "../../utils/requestCache";
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axiosInstance from "./AxiosInstance";
 
@@ -337,9 +338,9 @@ const requestWithAutoRefresh = async ({
     });
 
     return retryRes;
-  } catch (error) {
+  } catch (cause) {
     clearStorage();
-    throw new Error("SESSION_EXPIRED");
+    throw new Error("SESSION_EXPIRED", { cause });
   }
 };
 
@@ -388,23 +389,35 @@ export const fetchUsers = createAsyncThunk(
   "users/fetchUsers",
   async (_, { rejectWithValue, dispatch }) => {
     try {
-      const res = await requestWithAutoRefresh({
-        endpoint: "/Users/Access",
-        method: "GET",
-        dispatch,
-      });
+      // Cached briefly — the admin Users page re-visits reuse this data.
+      return await cachedFetch(
+        cacheKeys.users(),
+        async () => {
+          const res = await requestWithAutoRefresh({
+            endpoint: "/Users/Access",
+            method: "GET",
+            dispatch,
+          });
 
-      const data = safeParseJSON(res.data);
+          const data = safeParseJSON(res.data);
 
-      if (res.status < 200 || res.status >= 300) {
-        return rejectWithValue({
-          message: data?.ResponseMessage || "Failed to fetch users.",
-          responseCode: data?.ResponseCode || String(res.status),
-        });
-      }
+          if (res.status < 200 || res.status >= 300) {
+            const err = new Error(data?.ResponseMessage || "Failed to fetch users.");
+            err._payload = {
+              message: data?.ResponseMessage || "Failed to fetch users.",
+              responseCode: data?.ResponseCode || String(res.status),
+            };
+            throw err;
+          }
 
-      return Array.isArray(data) ? data : [data].filter(Boolean);
+          return Array.isArray(data) ? data : [data].filter(Boolean);
+        },
+        { ttlMs: 3 * 60 * 1000 }
+      );
     } catch (error) {
+      if (error._payload) {
+        return rejectWithValue(error._payload);
+      }
       if (error.message === "SESSION_EXPIRED") {
         return rejectWithValue({
           message: "Session expired. Please login again.",

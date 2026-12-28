@@ -1,16 +1,29 @@
-import React, { useState, useEffect } from 'react';
-import { WifiOff, RefreshCw, Wifi } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { WifiOff, RefreshCw } from 'lucide-react';
 
 const NoInternetPage = () => {
   const [isRetrying, setIsRetrying] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const retryTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (retryTimerRef.current !== null) {
+        clearTimeout(retryTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleRetry = () => {
+    if (retryTimerRef.current !== null) {
+      clearTimeout(retryTimerRef.current);
+    }
     setIsRetrying(true);
     setRetryCount(prev => prev + 1);
     
     // Simulate checking connection
-    setTimeout(() => {
+    retryTimerRef.current = setTimeout(() => {
+      retryTimerRef.current = null;
       setIsRetrying(false);
       // Force a page reload to check actual connection
       window.location.reload();

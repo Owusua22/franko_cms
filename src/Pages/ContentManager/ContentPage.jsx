@@ -1,23 +1,34 @@
-
+// src/Pages/ContentManager/ContentPage.jsx
+/* PERFORMANCE: pages are lazy-loaded and routed children (from App.jsx's
+   <Outlet/>) are rendered directly, so each page ships in its own chunk.
+   The legacy switch remains as a children-less fallback. */
+import { Suspense, lazy } from 'react';
 import { useLocation, Navigate } from 'react-router-dom';
 
-import ContentDashboard from './ContentManagerPage/ContentDashboard';
-import ContentProduct from './ContentManagerPage/ContentProduct';
-import ContentShowroom from './ContentManagerPage/ContentShowroom';
-
-import Contentbrand from './ContentManagerPage/Contentbrand';
-import ContentCategory from './ContentManagerPage/ContentCategory';
-import ContentBanner from './ContentManagerPage/ContentBanner';
 import ContentHome from './ContentHome';
 
-import CTP001ProductsPage from './ContentManagerPage/CTP001ProductsPage';
+const ContentDashboard = lazy(() => import('./ContentManagerPage/ContentDashboard'));
+const ContentProduct = lazy(() => import('./ContentManagerPage/ContentProduct'));
+const ContentShowroom = lazy(() => import('./ContentManagerPage/ContentShowroom'));
+const Contentbrand = lazy(() => import('./ContentManagerPage/Contentbrand'));
+const ContentCategory = lazy(() => import('./ContentManagerPage/ContentCategory'));
+const ContentBanner = lazy(() => import('./ContentManagerPage/ContentBanner'));
+const CTP001ProductsPage = lazy(() => import('./ContentManagerPage/CTP001ProductsPage'));
 
+const FallbackLoader = () => (
+  <div className="flex items-center justify-center py-16">
+    <div
+      className="w-9 h-9 border-4 border-gray-200 border-t-franko-green rounded-full animate-spin"
+      role="status"
+      aria-label="Loading page"
+    />
+  </div>
+);
 
-const ContentPage = () => {
+const ContentPage = ({ children }) => {
   const location = useLocation();
   const currentPath = location.pathname;
 
-  // Function to render content based on the current path
   const renderContent = () => {
     switch (currentPath) {
       case '/content/dashboard':
@@ -29,12 +40,11 @@ const ContentPage = () => {
       case '/content/brands':
         return <Contentbrand />;
       case '/content/category':
-        return <ContentCategory/>;
-     
-        case "/content/banner":
-        return <ContentBanner/>;
-        case "/content/ctp001-products":
-        return <CTP001ProductsPage/>;
+        return <ContentCategory />;
+      case '/content/banner':
+        return <ContentBanner />;
+      case '/content/ctp001-products':
+        return <CTP001ProductsPage />;
       case '/content':
         return <Navigate to="/content/dashboard" />;
       default:
@@ -45,7 +55,11 @@ const ContentPage = () => {
   return (
     <ContentHome>
       <div style={{ padding: 5, width: '100%' }}>
-        {renderContent()}
+        {children !== undefined && children !== null ? (
+          children
+        ) : (
+          <Suspense fallback={<FallbackLoader />}>{renderContent()}</Suspense>
+        )}
       </div>
     </ContentHome>
   );

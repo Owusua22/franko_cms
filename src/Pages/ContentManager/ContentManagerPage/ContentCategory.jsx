@@ -1,4 +1,3 @@
-import React from 'react'
 import AdminCategory from '../../AdminPages/AdminCategory'
 
 function ContentCategory() {

@@ -1,4 +1,5 @@
 // src/Redux/Slice/customerSlice.js
+import { cachedFetch, cacheKeys } from "../../utils/requestCache";
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axiosInstance from "./AxiosInstance"; // ✅ Lambda axios instance
 
@@ -343,9 +344,9 @@ const requestWithAutoRefresh = async ({
     });
 
     return retryRes;
-  } catch (error) {
+  } catch (cause) {
     clearStorage();
-    throw new Error("SESSION_EXPIRED");
+    throw new Error("SESSION_EXPIRED", { cause });
   }
 };
 
@@ -414,24 +415,37 @@ export const fetchCustomers = createAsyncThunk(
   "customers/fetchCustomers",
   async (_, { rejectWithValue, dispatch }) => {
     try {
-      const res = await requestWithAutoRefresh({
-        endpoint: "/Users/Customer-Get",
-        method: "GET",
-        dispatch,
-      });
+      // Cached briefly — the customer list powers the dashboard "Total
+      // customers" card and does not change second-to-second.
+      return await cachedFetch(
+        cacheKeys.customers(),
+        async () => {
+          const res = await requestWithAutoRefresh({
+            endpoint: "/Users/Customer-Get",
+            method: "GET",
+            dispatch,
+          });
 
-      const data = safeParseJSON(res.data);
+          const data = safeParseJSON(res.data);
 
-      if (res.status < 200 || res.status >= 300) {
-        return rejectWithValue({
-          message: data?.ResponseMessage || "Failed to fetch customers.",
-          responseCode: data?.ResponseCode || String(res.status),
-        });
-      }
+          if (res.status < 200 || res.status >= 300) {
+            const err = new Error(data?.ResponseMessage || "Failed to fetch customers.");
+            err._payload = {
+              message: data?.ResponseMessage || "Failed to fetch customers.",
+              responseCode: data?.ResponseCode || String(res.status),
+            };
+            throw err;
+          }
 
-      // Ensure we return an array
-      return Array.isArray(data) ? data : [data].filter(Boolean);
+          // Ensure we return an array
+          return Array.isArray(data) ? data : [data].filter(Boolean);
+        },
+        { ttlMs: 3 * 60 * 1000 }
+      );
     } catch (error) {
+      if (error._payload) {
+        return rejectWithValue(error._payload);
+      }
       if (error.message === "SESSION_EXPIRED") {
         return rejectWithValue({
           message: "Session expired. Please login again.",

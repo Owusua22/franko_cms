@@ -10,7 +10,8 @@ const getRawItem = (key) => {
       ? localStorage.getItem(key)
       : window.localStorage.getItem(key);
     return value;
-  } catch (e) {
+  } catch {
+    /* ignore unavailable storage */
     return null;
   }
 };
@@ -18,8 +19,8 @@ const getRawItem = (key) => {
 const setRawItem = (key, value) => {
   try {
     localStorage.setItem(key, value);
-  } catch (e) {
-
+  } catch {
+    /* ignore storage write failures (e.g. quota exceeded) */
   }
 };
 
@@ -29,9 +30,8 @@ export const productCodesStorage = {
     try {
       // Your encrypted localStorage will handle the encryption
       setRawItem(STORAGE_KEY, typeof codes === 'string' ? codes : JSON.stringify(codes));
-   
-    } catch (error) {
-     
+    } catch {
+      /* ignore storage write failures */
     }
   },
 
@@ -39,23 +39,22 @@ export const productCodesStorage = {
     try {
       const data = getRawItem(STORAGE_KEY);
       if (!data) return {};
-      
+
       // Your encrypted localStorage already decrypts and parses
-      if (typeof data === 'object') {
-    
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
         return data;
       }
-      
+
       // If it's still a string, try to parse it
       try {
-        const parsed = JSON.parse(data);
-  
-        return parsed;
+        const parsed = typeof data === 'string' ? JSON.parse(data) : data;
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
       } catch {
+        /* ignore invalid stored product codes */
         return {};
       }
-    } catch (error) {
-
+    } catch {
+      /* ignore unreadable stored product codes */
       return {};
     }
   },
@@ -83,9 +82,8 @@ export const productCodesStorage = {
   clear: () => {
     try {
       localStorage.removeItem(STORAGE_KEY);
-
-    } catch (error) {
-
+    } catch {
+      /* ignore storage removal failures */
     }
   }
 };

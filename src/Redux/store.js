@@ -1,6 +1,5 @@
 // store.js
-import { configureStore } from "@reduxjs/toolkit";
-import { combineReducers } from "redux";
+import { configureStore, combineReducers } from "@reduxjs/toolkit";
 
 import categoryReducer from "./Slice/categorySlice";
 import brandReducer from "./Slice/brandSlice";

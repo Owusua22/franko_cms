@@ -13,7 +13,7 @@ import {Select, Form, Input,Button,Table,Upload,  Modal,  message,  Row, Col, Ca
   Avatar} from "antd";
 import {Plus, Edit3, Search, Filter,
   Eye, Store,Grid3X3,
-  List,Image as ImageIcon,
+  List,
 } from "lucide-react";
 import { debounce } from "lodash";
 import { v4 as uuidv4 } from "uuid";
@@ -22,6 +22,80 @@ const { Title, Text } = Typography;
 const { Dragger } = Upload;
 
 const backendBaseURL = "https://cms.frankotrading.com/";
+
+const GridView = ({
+  brands,
+  categories,
+  showModal,
+  showImagePreview,
+}) => (
+  <Row gutter={[16, 16]}>
+    {brands.map((brand) => {
+      const category = categories.find((cat) => cat.categoryId === brand.categoryId);
+      const imageUrl = brand.logoName
+        ? `${backendBaseURL}/Media/Brand_Logo/${brand.logoName.split("\\").pop()}`
+        : null;
+
+      return (
+        <Col xs={24} sm={12} md={8} lg={6} key={brand.brandId}>
+          <Card
+            hoverable
+            className="h-full shadow-sm hover:shadow-lg transition-all duration-300 border border-gray-200"
+            cover={
+              <div className="h-32 bg-gradient-to-br from-gray-50 to-gray-100 flex items-center justify-center">
+                {imageUrl ? (
+                  <img
+                    src={imageUrl}
+                    alt={brand.brandName}
+                    className="max-h-24 max-w-24 object-contain cursor-pointer"
+                    onClick={() => showImagePreview(imageUrl)}
+                  />
+                ) : (
+                  <Tag className="text-4xl text-gray-300" size={48} />
+                )}
+              </div>
+            }
+            actions={[
+              <Tooltip title="Edit Brand" key="edit">
+                <Edit3
+                  size={18}
+                  onClick={() => showModal(brand)}
+                  className="text-green-600 hover:text-green-700 cursor-pointer"
+                />
+              </Tooltip>,
+              <Tooltip title="Preview Logo" key="preview">
+                <Eye
+                  size={18}
+                  onClick={() => imageUrl && showImagePreview(imageUrl)}
+                  className={imageUrl ? "text-red-600 hover:text-red-700 cursor-pointer" : "text-gray-300"}
+                />
+              </Tooltip>,
+            ]}
+          >
+            <Card.Meta
+              title={
+                <Text strong className="text-gray-800">
+                  {brand.brandName}
+                </Text>
+              }
+              description={
+                <Space direction="vertical" size={4}>
+                  <Badge
+                    color="green"
+                    text={category ? category.categoryName : "Uncategorized"}
+                  />
+                  <Text type="secondary" className="text-xs">
+                    ID: {brand.brandId?.slice(0, 8)}...
+                  </Text>
+                </Space>
+              }
+            />
+          </Card>
+        </Col>
+      );
+    })}
+  </Row>
+);
 
 const Adminbrands = () => {
   const dispatch = useDispatch();
@@ -46,18 +120,6 @@ const Adminbrands = () => {
     dispatch(fetchBrands({ page: currentPage, limit: 10 }));
     dispatch(fetchCategories());
   }, [dispatch, currentPage]);
-
-  useEffect(() => {
-    if (currentBrand) {
-      form.setFieldsValue({
-        BrandName: currentBrand.brandName,
-        CategoryId: currentBrand.categoryId?.toString(),
-      });
-      if (currentBrand.logoUrl) {
-        setPreviewLogo(currentBrand.logoUrl);
-      }
-    }
-  }, [currentBrand, form]);
 
   const showModal = (brand = null) => {
     setCurrentBrand(brand);
@@ -196,7 +258,7 @@ const Adminbrands = () => {
       title: "Logo",
       dataIndex: "logoName",
       key: "logoName",
-      render: (imagePath, record) => {
+      render: (imagePath) => {
         if (!imagePath) {
           return (
             <div className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center">
@@ -240,75 +302,6 @@ const Adminbrands = () => {
     },
   ];
 
-  // Grid view component
-  const GridView = () => (
-    <Row gutter={[16, 16]}>
-      {filteredBrands.map((brand) => {
-        const category = categories.find((cat) => cat.categoryId === brand.categoryId);
-        const imageUrl = brand.logoName
-          ? `${backendBaseURL}/Media/Brand_Logo/${brand.logoName.split("\\").pop()}`
-          : null;
-
-        return (
-          <Col xs={24} sm={12} md={8} lg={6} key={brand.brandId}>
-            <Card
-              hoverable
-              className="h-full shadow-sm hover:shadow-lg transition-all duration-300 border border-gray-200"
-              cover={
-                <div className="h-32 bg-gradient-to-br from-gray-50 to-gray-100 flex items-center justify-center">
-                  {imageUrl ? (
-                    <img
-                      src={imageUrl}
-                      alt={brand.brandName}
-                      className="max-h-24 max-w-24 object-contain cursor-pointer"
-                      onClick={() => showImagePreview(imageUrl)}
-                    />
-                  ) : (
-                    <Tag className="text-4xl text-gray-300" size={48} />
-                  )}
-                </div>
-              }
-              actions={[
-                <Tooltip title="Edit Brand" key="edit">
-                  <Edit3
-                    size={18}
-                    onClick={() => showModal(brand)}
-                    className="text-green-600 hover:text-green-700 cursor-pointer"
-                  />
-                </Tooltip>,
-                <Tooltip title="Preview Logo" key="preview">
-                  <Eye
-                    size={18}
-                    onClick={() => imageUrl && showImagePreview(imageUrl)}
-                    className={imageUrl ? "text-red-600 hover:text-red-700 cursor-pointer" : "text-gray-300"}
-                  />
-                </Tooltip>,
-              ]}
-            >
-              <Card.Meta
-                title={
-                  <Text strong className="text-gray-800">
-                    {brand.brandName}
-                  </Text>
-                }
-                description={
-                  <Space direction="vertical" size={4}>
-                    <Badge
-                      color="green"
-                      text={category ? category.categoryName : "Uncategorized"}
-                    />
-                    <Text type="secondary" className="text-xs">
-                      ID: {brand.brandId?.slice(0, 8)}...
-                    </Text>
-                  </Space>
-                }
-              />
-            </Card>
-          </Col>
-        );
-      })}
-    </Row>
-  );
 
   return (
     <div className="min-h-screen">
@@ -316,12 +309,12 @@ const Adminbrands = () => {
         <div className=" mx-auto px-4 sm:px-6 lg:px-8 py-2">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center space-x-3">
-              <div className="p-2 bg-green-100 rounded-lg">
-                <Store className="text-2xl text-green-600" size={24} />
+              <div className="p-2.5 bg-franko-green-light rounded-lg">
+                <Store className="text-2xl text-franko-green" size={24} />
               </div>
               <div>
-                <Title level={5} className="!mb-0 !text-gray-900">
-                  Brand Management
+                <Title level={4} className="!mb-0 !text-gray-900">
+                  Brands
                 </Title>
                 <Text type="secondary">
                   Manage your ecommerce brands and categories
@@ -334,7 +327,7 @@ const Adminbrands = () => {
                 size="large"
                 icon={<Plus size={20} />}
                 onClick={() => showModal()}
-                className="bg-green-600 hover:bg-green-700 text-white border-green-600 rounded-md shadow-sm"
+                className="bg-franko-green hover:bg-franko-green-dark text-white border-franko-green hover:border-franko-green-dark rounded-lg shadow-sm"
               >
                 Add New Brand
               </Button>
@@ -438,7 +431,12 @@ const Adminbrands = () => {
               scroll={{ x: 800 }}
             />
           ) : (
-            <GridView />
+            <GridView
+              brands={filteredBrands}
+              categories={categories}
+              showModal={showModal}
+              showImagePreview={showImagePreview}
+            />
           )}
         </Card>
       </div>

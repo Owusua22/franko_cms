@@ -1,31 +1,42 @@
-
+// src/Pages/Developer/DevPage.jsx
+/* PERFORMANCE: pages are lazy-loaded and routed children (from App.jsx's
+   <Outlet/>) are rendered directly, so each page ships in its own chunk.
+   The legacy switch remains as a children-less fallback.
+   NOTE: "Branch Products" was removed from the CMS frontend — route case
+   and import deleted. Branch functionality elsewhere is untouched. */
+import { Suspense, lazy } from 'react';
 import { useLocation, Navigate } from 'react-router-dom';
-import DevBrands from './Dev/DevBrands';
-import DevCategory from './Dev/DevCategory';
-import DevProducts from './Dev/DevProducts';
-import DevOrders from './Dev/DevOrders';
 
-import DevBanners from './Dev/DevBanners';
-import DevUsers from './Dev/DevUsers';
-
-
-import DevDashboard from './Dev/DevDashboard';
-
-import DevShowroom from './Dev/DevShowroom';
 import DevLayout from './DevLayout';
 
-import DevBranchProducts from './Dev/DevBranchProducts';
-import DevCtp001Products from './Dev/DevCtp001Products';
+const DevBrands = lazy(() => import('./Dev/DevBrands'));
+const DevCategory = lazy(() => import('./Dev/DevCategory'));
+const DevProducts = lazy(() => import('./Dev/DevProducts'));
+const DevOrders = lazy(() => import('./Dev/DevOrders'));
+const DevBanners = lazy(() => import('./Dev/DevBanners'));
+const DevUsers = lazy(() => import('./Dev/DevUsers'));
+const DevDashboard = lazy(() => import('./Dev/DevDashboard'));
+const DevShowroom = lazy(() => import('./Dev/DevShowroom'));
+const DevCtp001Products = lazy(() => import('./Dev/DevCtp001Products'));
 
-const DevPage = () => {
+const FallbackLoader = () => (
+  <div className="flex items-center justify-center py-16">
+    <div
+      className="w-9 h-9 border-4 border-gray-200 border-t-franko-green rounded-full animate-spin"
+      role="status"
+      aria-label="Loading page"
+    />
+  </div>
+);
+
+const DevPage = ({ children }) => {
   const location = useLocation();
   const currentPath = location.pathname;
 
-  // Function to render content based on the current path
   const renderContent = () => {
     switch (currentPath) {
       case '/dev/dashboard':
-        return < DevDashboard/>;
+        return <DevDashboard />;
       case '/dev/brands':
         return <DevBrands />;
       case '/dev/categories':
@@ -36,15 +47,13 @@ const DevPage = () => {
         return <DevOrders />;
       case '/dev/showroom':
         return <DevShowroom />;
-        case "/dev/banner":
-        return <DevBanners/>;
-        case '/dev/branch-products':
-        return <DevBranchProducts/>;
+      case '/dev/banner':
+        return <DevBanners />;
       case '/dev/users':
         return <DevUsers />;
-        case "/dev/ctp001-products":
-        return <DevCtp001Products/>;
-        case '/dev':
+      case '/dev/ctp001-products':
+        return <DevCtp001Products />;
+      case '/dev':
         return <Navigate to="/dev/dashboard" />;
       default:
         return <Navigate to="/dev/dashboard" />;
@@ -54,10 +63,14 @@ const DevPage = () => {
   return (
     <DevLayout>
       <div style={{ padding: 16, width: '100%' }}>
-        {renderContent()}
+        {children !== undefined && children !== null ? (
+          children
+        ) : (
+          <Suspense fallback={<FallbackLoader />}>{renderContent()}</Suspense>
+        )}
       </div>
     </DevLayout>
   );
 };
 
-export default DevPage
+export default DevPage;

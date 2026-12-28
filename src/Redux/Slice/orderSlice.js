@@ -1,7 +1,14 @@
 // src/Redux/Slice/orderSlice.js
-import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
+import { createSlice, createAsyncThunk, createSelector } from "@reduxjs/toolkit";
 import dayjs from "dayjs";
 import axiosInstance from "./AxiosInstance";
+import {
+  cachedFetch,
+  getCached,
+  setCached,
+  invalidateCache,
+  cacheKeys,
+} from "../../utils/requestCache";
 
 /* --------------------------------------------------------------------------
    ✅ ROOT-CAUSE FIX for "timeout of 30000ms exceeded" while Network shows 200:
@@ -12,15 +19,28 @@ import axiosInstance from "./AxiosInstance";
 
    Fix strategy (list endpoint only):
      • Override `timeout` per request (request config wins over instance config).
-     • Split the range into small chunks so each response is fast.
+     • Split very large ranges into chunks so each response is fast.
      • Retry a failed chunk once (GET is idempotent).
      • Push each chunk into the store as it arrives → the table fills
        progressively instead of waiting for the slowest window.
+
+   REQUEST-EFFICIENCY REWORK (Get Orders By Date generated far too many calls):
+     • Ranges up to CHUNK_DAYS are fetched with ONE request (was: one call per
+       7-day window → a month cost 5 calls, a year 53 calls).
+     • Identical concurrent requests are de-duplicated (double clicks, React
+       StrictMode double-mount, several components asking for the same range).
+     • Results per (from,to) are cached in memory for a short TTL, so
+       navigating away and back — or re-selecting the same range — reuses the
+       cached data instead of re-fetching. Pass forceRefresh:true to bypass.
+     • Invalid ranges are rejected before any network activity.
+   API contract unchanged: still GET /?endpoint=/Order/GetOrdersByDate/{from}/{to}.
    -------------------------------------------------------------------------- */
 const LIST_TIMEOUT_MS = 90000; // was effectively 30000 via the instance
 const LIST_RETRIES = 1;        // one extra attempt per chunk
-const CHUNK_DAYS = 7;          // weekly windows
+const CHUNK_DAYS = 31;         // monthly windows — one request per month
 const MAX_PARALLEL = 3;        // don't hammer the API
+const ORDERS_CACHE_TTL_MS = 3 * 60 * 1000;   // 3 min for date-filtered lists
+const DETAILS_CACHE_TTL_MS = 5 * 60 * 1000;  // 5 min for order detail records
 
 const toErrorPayload = (error, fallback) => {
   const server =
@@ -94,6 +114,22 @@ const fetchChunk = async (from, to, signal) => {
   throw lastErr;
 };
 
+/* ---------------- Range validation & in-flight de-duplication -------------- */
+const isValidRange = (from, to) => {
+  const start = dayjs(from);
+  const end = dayjs(to);
+  return (
+    Boolean(from) && Boolean(to) && start.isValid() && end.isValid() && end.isAfter(start)
+  );
+};
+
+// requestKey -> in-flight thunk promise. Prevents two identical queries from
+// ever hitting the network at the same time (repeated clicks, StrictMode
+// double-effects, multiple mounted consumers…).
+const inflightRangeRequests = new Map();
+
+const rangeKey = (from, to) => `${from}|${to}`;
+
 /* --------------------------------------------------------------------------
    Loading / error COMPATIBILITY LAYER (unchanged contract):
    idle → loading === false, error === null; active → keyed objects.
@@ -134,12 +170,74 @@ const setErrorFlag = (state, key, value) => {
    -------------------------------------------------------------------------- */
 export const fetchOrdersByDate = createAsyncThunk(
   "orders/fetchOrdersByDate",
-  async ({ from, to }, { dispatch, signal, requestId, rejectWithValue }) => {
+  async ({ from, to, forceRefresh = false, merge = false, background = false }, { dispatch, signal, requestId, rejectWithValue }) => {
+    const key = rangeKey(from, to);
+    inflightRangeRequests.set(key, requestId);
+    // Release the in-flight slot the moment the request is aborted (e.g. the
+    // component unmounts or a newer range supersedes this one) so an
+    // immediate re-dispatch for the same range is never mistaken for a
+    // duplicate (React StrictMode aborts the first mount's request).
+    const release = () => inflightRangeRequests.delete(key);
+    if (signal) {
+      if (signal.aborted) release();
+      else signal.addEventListener?.("abort", release, { once: true });
+    }
+    try {
+      return await fetchOrdersByDateBody(
+        { from, to, forceRefresh, merge: merge || background },
+        { dispatch, signal, requestId, rejectWithValue }
+      );
+    } finally {
+      release();
+    }
+  },
+  {
+    // Runs BEFORE the pending action: stops invalid ranges and identical
+    // concurrent requests from producing any network activity at all.
+    condition: ({ from, to } = {}) => {
+      if (!isValidRange(from, to)) return false; // never call the API for an invalid range
+      const key = rangeKey(from, to);
+      if (inflightRangeRequests.has(key)) return false; // identical request already running
+      return true;
+    },
+  }
+);
+
+const fetchOrdersByDateBody = async (
+  { from, to, forceRefresh, merge },
+  { dispatch, signal, requestId, rejectWithValue }
+) => {
+    // Serve fresh cached results without touching the network. The store is
+    // hydrated synchronously so the UI updates instantly (no loading flash).
+    if (!forceRefresh) {
+      const cached = getCached(cacheKeys.ordersByDate(from, to));
+      if (cached) {
+        dispatch(
+          orderSlice.actions.ordersHydrate({
+            requestId,
+            from,
+            to,
+            orders: cached.orders,
+            cachedAt: cached.cachedAt,
+            merge,
+          })
+        );
+        return {
+          from,
+          to,
+          failedChunks: 0,
+          totalChunks: 0,
+          fromCache: true,
+        };
+      }
+    }
+
     const chunks = buildChunks(from, to);
     let cursor = 0;
     let done = 0;
     let okChunks = 0;
     const failures = [];
+    const collected = [];
 
     const worker = async () => {
       while (cursor < chunks.length) {
@@ -149,6 +247,7 @@ export const fetchOrdersByDate = createAsyncThunk(
           const data = await fetchChunk(cFrom, cTo, signal);
           incoming = toOrderArray(data);
           okChunks++;
+          collected.push(...incoming);
         } catch (e) {
           if (isCanceled(e) || signal.aborted) throw e; // superseded / unmounted
           failures.push(e);
@@ -157,7 +256,7 @@ export const fetchOrdersByDate = createAsyncThunk(
         // ✅ Progressive update: rows show up as each window resolves.
         dispatch(
           orderSlice.actions.ordersChunkResult({
-            requestId, orders: incoming, done, total: chunks.length,
+            requestId, orders: incoming, done, total: chunks.length, merge,
           })
         );
       }
@@ -176,9 +275,24 @@ export const fetchOrdersByDate = createAsyncThunk(
         toErrorPayload(failures[0], "Failed to fetch orders by date")
       );
     }
-    return { from, to, failedChunks: failures.length, totalChunks: chunks.length };
-  }
-);
+
+    // Cache the merged, de-duplicated result for this exact range — but only
+    // when every chunk succeeded (never cache partial data as complete).
+    if (failures.length === 0) {
+      const map = new Map();
+      collected.forEach((o) => {
+        const k = orderKey(o);
+        if (!map.has(k)) map.set(k, o);
+      });
+      setCached(
+        cacheKeys.ordersByDate(from, to),
+        { orders: Array.from(map.values()), cachedAt: Date.now() },
+        ORDERS_CACHE_TTL_MS
+      );
+    }
+
+    return { from, to, failedChunks: failures.length, totalChunks: chunks.length, fromCache: false };
+};
 
 export const checkOutOrder = createAsyncThunk(
   "orders/checkOutOrder",
@@ -231,6 +345,9 @@ export const updateOrderTransition = createAsyncThunk(
       const { data } = await axiosInstance.post("/", null, {
         params: { endpoint: `/Order/UpdateOrderTransition/${CycleName}/${OrderId}` },
       });
+      // A status change makes previously cached date-filtered lists stale —
+      // drop them so the next list fetch (or refetch) returns fresh data.
+      invalidateCache("ordersByDate:");
       return data;
     } catch (error) {
       return rejectWithValue(toErrorPayload(error, "Failed to update order transition"));
@@ -256,9 +373,19 @@ export const fetchSalesOrderById = createAsyncThunk(
   "orders/fetchSalesOrderById",
   async (orderId, { rejectWithValue }) => {
     try {
-      const { data } = await axiosInstance.get("/", {
-        params: { endpoint: `/Order/SalesOrderGet/${orderId}` },
-      });
+      // ✅ Cache + in-flight de-duplication: re-opening the same order's
+      // modal (or double-clicking) reuses the already-fetched record
+      // instead of firing a duplicate SalesOrderGet request.
+      const data = await cachedFetch(
+        cacheKeys.salesOrder(orderId),
+        async () => {
+          const response = await axiosInstance.get("/", {
+            params: { endpoint: `/Order/SalesOrderGet/${orderId}` },
+          });
+          return response.data;
+        },
+        { ttlMs: DETAILS_CACHE_TTL_MS }
+      );
       return data;
     } catch (error) {
       return rejectWithValue(toErrorPayload(error, "Failed to fetch sales order"));
@@ -302,9 +429,17 @@ export const fetchOrderDeliveryAddress = createAsyncThunk(
   async (OrderCode, { rejectWithValue }) => {
     try {
       if (!OrderCode) throw new Error("OrderCode is required.");
-      const { data } = await axiosInstance.get("/", {
-        params: { endpoint: `/Order/GetOrderDeliveryAddress/${OrderCode}` },
-      });
+      // ✅ Cached + de-duplicated — same policy as the order details above.
+      const data = await cachedFetch(
+        cacheKeys.deliveryAddress(OrderCode),
+        async () => {
+          const response = await axiosInstance.get("/", {
+            params: { endpoint: `/Order/GetOrderDeliveryAddress/${OrderCode}` },
+          });
+          return response.data;
+        },
+        { ttlMs: DETAILS_CACHE_TTL_MS }
+      );
       return data;
     } catch (error) {
       return rejectWithValue(toErrorPayload(error, "Failed to fetch delivery address"));
@@ -330,18 +465,28 @@ const orderSlice = createSlice({
 
     // ✅ NEW: chunked-fetch bookkeeping
     activeRequestId: null,   // stale chunks/rejections are ignored
+    replaceRequestId: null,  // in-flight REPLACE-mode request (owns the list)
     ordersProgress: null,    // { done, total } while loading
     ordersWarning: null,     // partial-failure message (non-blocking)
+    loadedRanges: [],        // [{ from, to, loadedAt }] — ranges already in the store
 
     loading: false,
     error: null,
   },
   reducers: {
     // Internal: merge one chunk into the list (deduped), update progress.
+    // Staleness rules:
+    //   • replace-mode chunks only apply to the request that currently owns
+    //     the list (prevents an old range overwriting a newer one);
+    //   • merge-mode chunks (dashboard month loads) apply whenever no
+    //     replace-mode fetch is in flight — merging is safe because rows are
+    //     de-duplicated by a stable key.
     ordersChunkResult: (state, action) => {
-      const { requestId, orders: incoming, done, total } = action.payload;
-      if (requestId !== state.activeRequestId) return; // stale response
-      state.ordersProgress = { done, total };
+      const { requestId, orders: incoming, done, total, merge } = action.payload;
+      const ownsList = requestId === state.activeRequestId;
+      const mergeAllowed = merge && !state.replaceRequestId;
+      if (!ownsList && !mergeAllowed) return; // stale response
+      if (ownsList) state.ordersProgress = { done, total };
       if (incoming?.length) {
         const map = new Map();
         state.orders.forEach((o) => map.set(orderKey(o), o));
@@ -351,6 +496,36 @@ const orderSlice = createSlice({
         });
         state.orders = Array.from(map.values());
       }
+    },
+
+    // Internal: hydrate the list from the in-memory cache — instant, no
+    // loading state. `merge:true` keeps already-loaded rows (dashboard
+    // loads several months into the same list).
+    ordersHydrate: (state, action) => {
+      const { requestId, from, to, orders = [], cachedAt, merge } = action.payload;
+      if (merge) {
+        // Never interfere with a replace-mode fetch that is currently running.
+        if (state.replaceRequestId) return;
+        const map = new Map();
+        state.orders.forEach((o) => map.set(orderKey(o), o));
+        orders.forEach((o) => {
+          const k = orderKey(o);
+          if (!map.has(k)) map.set(k, o);
+        });
+        state.orders = Array.from(map.values());
+      } else {
+        state.activeRequestId = requestId; // supersede any in-flight chunks
+        state.orders = orders;
+      }
+      setLoadingFlag(state, "orders", false);
+      setErrorFlag(state, "orders", null);
+      state.ordersProgress = null;
+      state.ordersWarning = null;
+      state.lastFetchMeta = { from, to, fromCache: true, cachedAt };
+      const rest = (state.loadedRanges || []).filter(
+        (r) => !(r.from === from && r.to === to)
+      );
+      state.loadedRanges = [...rest, { from, to, loadedAt: cachedAt || Date.now() }].slice(-10);
     },
 
     clearLocalStorage: (state) => {
@@ -406,6 +581,8 @@ const orderSlice = createSlice({
       state.checkoutResult = null;
       state.lastFetchMeta = null;
       state.activeRequestId = null;
+      state.replaceRequestId = null;
+      state.loadedRanges = [];
       state.ordersProgress = null;
       state.ordersWarning = null;
       state.loading = false;
@@ -416,7 +593,20 @@ const orderSlice = createSlice({
     builder
       // ---------------- Orders list (chunked) ----------------
       .addCase(fetchOrdersByDate.pending, (state, action) => {
+        const { merge, background } = action.meta.arg || {};
+        if (background) {
+          // Silent background refresh (new-order auto-load): keep the current
+          // rows and loading state exactly as they are.
+          return;
+        }
+        if (merge) {
+          // Merge-mode loads (dashboard months) never steal list ownership.
+          setLoadingFlag(state, "orders", true);
+          setErrorFlag(state, "orders", null);
+          return;
+        }
         state.activeRequestId = action.meta.requestId;
+        state.replaceRequestId = action.meta.requestId;
         setLoadingFlag(state, "orders", true);
         setErrorFlag(state, "orders", null);
         state.ordersWarning = null;
@@ -425,21 +615,61 @@ const orderSlice = createSlice({
         state.lastFetchMeta = action.meta.arg ?? null;
       })
       .addCase(fetchOrdersByDate.fulfilled, (state, action) => {
+        const { merge, background } = action.meta.arg || {};
+        if (merge || background) {
+          if (!state.replaceRequestId) setLoadingFlag(state, "orders", false);
+          const { from, to, fromCache } = action.payload || {};
+          if (from && to && !fromCache) {
+            const rest = (state.loadedRanges || []).filter(
+              (r) => !(r.from === from && r.to === to)
+            );
+            state.loadedRanges = [...rest, { from, to, loadedAt: Date.now() }].slice(-10);
+          }
+          return;
+        }
         if (action.meta.requestId !== state.activeRequestId) return;
+        state.replaceRequestId = null;
         setLoadingFlag(state, "orders", false);
         setErrorFlag(state, "orders", null);
         state.ordersProgress = null;
-        const { failedChunks = 0, totalChunks = 0 } = action.payload || {};
+        const { failedChunks = 0, totalChunks = 0, from, to, fromCache } = action.payload || {};
         state.ordersWarning =
           failedChunks > 0
             ? `${failedChunks} of ${totalChunks} date ranges failed to load. Some orders may be missing — press Retry.`
             : null;
+        if (from && to && !fromCache) {
+          const rest = (state.loadedRanges || []).filter(
+            (r) => !(r.from === from && r.to === to)
+          );
+          state.loadedRanges = [...rest, { from, to, loadedAt: Date.now() }].slice(-10);
+        }
       })
       .addCase(fetchOrdersByDate.rejected, (state, action) => {
+        const { merge, background } = action.meta.arg || {};
+        if (background) return; // silent refresh — keep the current rows
+        // A cancelled request (component unmounted, superseded by a newer
+        // range, or de-duplicated by the condition) is NOT an error — it must
+        // never surface a message or clear already-loaded rows.
+        const wasCancelled =
+          action.meta.aborted || action.meta.condition || action.payload?.aborted;
+        if (merge) {
+          if (!state.replaceRequestId) setLoadingFlag(state, "orders", false);
+          if (!wasCancelled) {
+            setErrorFlag(
+              state,
+              "orders",
+              (typeof action.payload === "string" ? action.payload : action.payload?.message) ||
+                action.error?.message ||
+                "Failed to fetch orders by date"
+            );
+          }
+          return;
+        }
         if (action.meta.requestId !== state.activeRequestId) return;
+        state.replaceRequestId = null;
         setLoadingFlag(state, "orders", false);
         state.ordersProgress = null;
-        if (action.payload?.aborted) return; // superseded/unmounted → silent
+        if (wasCancelled) return; // superseded/unmounted → silent
         setErrorFlag(
           state,
           "orders",
@@ -604,5 +834,46 @@ export const {
   saveAddressDetails,
   clearLocalStorage,
 } = orderSlice.actions;
+
+/* --------------------------------------------------------------------------
+   Memoized selectors — shared, stable references so list components only
+   re-render when the exact slice of order state they use actually changes.
+   (Existing components keep working with inline selectors; new/updated
+   pages use these.)
+   -------------------------------------------------------------------------- */
+const selectOrdersSlice = (state) => state.orders;
+
+export const selectOrdersList = createSelector(
+  [selectOrdersSlice],
+  (ordersState) => (Array.isArray(ordersState?.orders) ? ordersState.orders : [])
+);
+
+export const selectOrdersLoading = createSelector(
+  [selectOrdersSlice],
+  (ordersState) => {
+    const loading = ordersState?.loading;
+    return typeof loading === "boolean" ? loading : Boolean(loading?.orders);
+  }
+);
+
+export const selectOrdersError = createSelector(
+  [selectOrdersSlice],
+  (ordersState) => ordersState?.error?.orders ?? null
+);
+
+export const selectOrdersWarning = createSelector(
+  [selectOrdersSlice],
+  (ordersState) => ordersState?.ordersWarning ?? null
+);
+
+export const selectOrdersProgress = createSelector(
+  [selectOrdersSlice],
+  (ordersState) => ordersState?.ordersProgress ?? null
+);
+
+export const selectLastFetchMeta = createSelector(
+  [selectOrdersSlice],
+  (ordersState) => ordersState?.lastFetchMeta ?? null
+);
 
 export default orderSlice.reducer;

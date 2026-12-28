@@ -1,5 +1,8 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import axiosInstance from './AxiosInstance'; // Lambda-based Axios instance
+import { cachedFetch, invalidateCache, cacheKeys } from '../../utils/requestCache';
+
+const SHOWROOMS_TTL_MS = 5 * 60 * 1000;
 
 /* ===========================
    ASYNC THUNKS (via Lambda)
@@ -10,10 +13,16 @@ export const fetchShowrooms = createAsyncThunk(
   'showrooms/fetchShowrooms',
   async (_, { rejectWithValue }) => {
     try {
-      const response = await axiosInstance.get('/', {
-        params: { endpoint: '/ShowRoom/Get-ShowRoom' },
-      });
-      return response.data;
+      return await cachedFetch(
+        cacheKeys.showrooms(),
+        async () => {
+          const response = await axiosInstance.get('/', {
+            params: { endpoint: '/ShowRoom/Get-ShowRoom' },
+          });
+          return response.data;
+        },
+        { ttlMs: SHOWROOMS_TTL_MS }
+      );
     } catch (error) {
       return rejectWithValue(error.response?.data?.message || 'Failed to fetch showrooms');
     }
@@ -50,6 +59,7 @@ export const addShowroom = createAsyncThunk(
           headers: { 'Content-Type': 'application/json' },
         }
       );
+      invalidateCache(cacheKeys.showrooms());
       return response.data;
     } catch (error) {
       return rejectWithValue(error.response?.data?.message || 'Failed to add showroom');
@@ -70,6 +80,7 @@ export const updateShowroom = createAsyncThunk(
           headers: { 'Content-Type': 'application/json' },
         }
       );
+      invalidateCache(cacheKeys.showrooms());
       return response.data;
     } catch (error) {
       return rejectWithValue(error.response?.data?.message || 'Failed to update showroom');

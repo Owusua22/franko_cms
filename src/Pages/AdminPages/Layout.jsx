@@ -1,233 +1,403 @@
-import { useState } from 'react';
+// src/Pages/AdminPages/Layout.jsx
+/* ==========================================================================
+   Franko Trading CMS — Admin shell (sidebar + header)
+   --------------------------------------------------------------------------
+   Redesigned for a professional e-commerce administration look:
+   • Official Franko brand colours — Green #006838, Red #BF1E30 — used as
+     accents on a white/neutral sidebar and header (no unrelated colours).
+   • Consistent Lucide icons, clear active/inactive states, improved
+     typography and spacing.
+   • Responsive: fixed sidebar on desktop with a polished collapsed mode
+     (icon rail + tooltips), slide-in drawer with overlay on mobile.
+   • All existing navigation routes are preserved. "Branch Products" was
+     intentionally removed from navigation (frontend-only removal).
+   • Auth/RBAC behaviour unchanged — this component does not alter
+     AuthGuard or login redirects.
+   ========================================================================== */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  User,
-  Store,
+  LayoutDashboard,
   ShoppingCart,
-  Grid3X3,
-  Tag,
+  Tags,
+  Package,
   Award,
+  Store,
+  Image as ImageIcon,
+  Users,
   LogOut,
   Menu,
   X,
-
-  Image,
   ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+} from "lucide-react";
+import { useLocation, Link, useNavigate } from "react-router-dom";
+import { useDispatch } from "react-redux";
+import { logoutUser } from "../../Redux/Slice/userSlice";
+import frankoLogo from "../../assets/frankoIcon.png";
 
-} from 'lucide-react';
-import { useLocation, Link, useNavigate } from 'react-router-dom';
-import  { useDispatch } from 'react-redux';
-import { logoutUser } from '../../Redux/Slice/userSlice';
+const SIDEBAR_EXPANDED = 256; // px
+const SIDEBAR_COLLAPSED = 76; // px
+
+const readStoredUser = () => {
+  try {
+    return JSON.parse(localStorage.getItem("user") || "{}") || {};
+  } catch {
+    return {};
+  }
+};
+
+/* ------------------------------ menu item ------------------------------ */
+const NavItem = ({ item, showLabel, onNavigate, isActivePath }) => {
+  const Icon = item.icon;
+  const active = isActivePath(item.key);
+  return (
+    <Link
+      to={item.link}
+      onClick={onNavigate}
+      title={!showLabel ? item.label : undefined}
+      aria-current={active ? "page" : undefined}
+      className={`group relative flex items-center gap-3 mx-3 my-0.5 rounded-lg px-3 py-2.5 text-sm transition-colors ${
+        active
+          ? "bg-franko-green-light text-franko-green font-semibold"
+          : "text-gray-600 hover:bg-gray-100 hover:text-gray-900 font-medium"
+      } ${!showLabel ? "justify-center px-0" : ""}`}
+    >
+      {active && (
+        <span
+          className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-1 rounded-r bg-franko-green"
+          aria-hidden="true"
+        />
+      )}
+      <Icon
+        size={19}
+        strokeWidth={active ? 2.2 : 1.9}
+        className={active ? "text-franko-green" : "text-gray-400 group-hover:text-gray-600"}
+        aria-hidden="true"
+      />
+      {showLabel && <span className="truncate">{item.label}</span>}
+    </Link>
+  );
+};
+
+/* --------------------------- sidebar contents --------------------------- */
+const SidebarContent = ({
+  showLabel,
+  onNavigate,
+  onCloseDrawer = null,
+  onShowLogoutModal,
+  menuItems,
+  isActivePath,
+}) => (
+  <div className="flex flex-col h-full bg-white">
+    {/* Brand */}
+    <div
+      className={`h-16 flex items-center border-b border-gray-200 flex-shrink-0 ${
+        showLabel ? "px-4 gap-3" : "px-0 justify-center"
+      }`}
+    >
+      <img
+        src={frankoLogo}
+        alt="Franko Trading logo"
+        className="h-9 w-auto object-contain flex-shrink-0"
+      />
+      {showLabel && (
+        <div className="min-w-0">
+          <p className="text-sm font-bold text-gray-900 leading-tight truncate">
+            Franko Trading
+          </p>
+          <p className="text-[11px] text-gray-400 leading-tight uppercase tracking-wider">
+            Admin CMS
+          </p>
+        </div>
+      )}
+      {onCloseDrawer && (
+        <button
+          type="button"
+          onClick={onCloseDrawer}
+          className="ml-auto p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+          aria-label="Close menu"
+        >
+          <X size={20} />
+        </button>
+      )}
+    </div>
+
+    {/* Navigation */}
+    <nav className="flex-1 overflow-y-auto py-4" aria-label="Main navigation">
+      {showLabel && (
+        <p className="px-6 pb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+          Menu
+        </p>
+      )}
+      {menuItems.map((item) => (
+        <NavItem
+          key={item.key}
+          item={item}
+          showLabel={showLabel}
+          onNavigate={onNavigate}
+          isActivePath={isActivePath}
+        />
+      ))}
+    </nav>
+
+    {/* Logout pinned at the bottom */}
+    <div className="border-t border-gray-200 py-3 flex-shrink-0">
+      <button
+        type="button"
+        onClick={() => {
+          if (onNavigate) onNavigate();
+          onShowLogoutModal();
+        }}
+        title={!showLabel ? "Logout" : undefined}
+        className={`flex items-center gap-3 mx-3 rounded-lg px-3 py-2.5 text-sm font-medium text-franko-red hover:bg-franko-red-light transition-colors w-[calc(100%-1.5rem)] ${
+          !showLabel ? "justify-center px-0 w-auto mx-3" : ""
+        }`}
+      >
+        <LogOut size={19} aria-hidden="true" />
+        {showLabel && <span>Logout</span>}
+      </button>
+    </div>
+  </div>
+);
 
 const AdminLayout = ({ children }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [drawerVisible, setDrawerVisible] = useState(false);
   const [isLogoutModalVisible, setIsLogoutModalVisible] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(
+    typeof window !== "undefined" ? window.innerWidth < 768 : false
+  );
+
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const location = useLocation();
+  const dropdownRef = useRef(null);
 
   const currentPath = location.pathname;
-  const user = (localStorage.getItem('user') || '{}');
-  const userName = user ? user.fullName : 'Admin';
-  const userPosition = user ? user.position : '';
 
-  const isMobile = window.innerWidth < 768;
+  /* ------------------------------ user info ------------------------------ */
+  const user = readStoredUser();
+  const userName = user?.fullName || "Admin";
+  const userPosition = user?.position || "";
 
-  const toggleCollapsed = () => {
-    if (isMobile) {
-      setDrawerVisible(true);
+  /* --------------------------- responsive flag --------------------------- */
+  useEffect(() => {
+    const onResize = () => {
+      const mobile = window.innerWidth < 768;
+      setIsMobile(mobile);
+      if (!mobile) setDrawerVisible(false);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  /* Close the header dropdown on outside click / Escape. */
+  useEffect(() => {
+    if (!userDropdownOpen) return undefined;
+    const onClick = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setUserDropdownOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setUserDropdownOpen(false);
+    };
+    document.addEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [userDropdownOpen]);
+
+  /* Close drawer / logout modal on Escape. */
+  useEffect(() => {
+    if (!drawerVisible && !isLogoutModalVisible) return undefined;
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      setDrawerVisible(false);
+      setIsLogoutModalVisible(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [drawerVisible, isLogoutModalVisible]);
+
+  /* Lock body scroll while the mobile drawer is open. */
+  useEffect(() => {
+    if (drawerVisible && isMobile) {
+      document.body.style.overflow = "hidden";
     } else {
-      setCollapsed(!collapsed);
+      document.body.style.overflow = "";
     }
-  };
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [drawerVisible, isMobile]);
 
-  const handleLogout = () => {
-    localStorage.clear();
+  const handleLogout = useCallback(() => {
+    try {
+      localStorage.clear();
+    } catch {
+      void 0;
+    }
     dispatch(logoutUser());
     setIsLogoutModalVisible(false);
-    navigate('/admin/login');
-  };
+    navigate("/admin/login");
+  }, [dispatch, navigate]);
 
-  const showLogoutModal = () => setIsLogoutModalVisible(true);
-  const handleCancel = () => setIsLogoutModalVisible(false);
+  const showLogoutModal = useCallback(() => setIsLogoutModalVisible(true), []);
+  const closeDrawer = useCallback(() => setDrawerVisible(false), []);
 
-  const closeDrawer = () => setDrawerVisible(false);
-
-  const menuItems = [
-    { key: '/admin/dashboard', icon: Store, label: 'Dashboard', link: '/admin/dashboard' },
-    { key: '/admin/orders', icon: ShoppingCart, label: 'Orders', link: '/admin/orders' },
-    { key: '/admin/categories', icon: Tag, label: 'Categories', link: '/admin/categories' },
-    { key: '/admin/products', icon: Grid3X3, label: 'Products', link: '/admin/products' },
-    { key: '/admin/brands', icon: Award, label: 'Brands', link: '/admin/brands' },
-    { key: '/admin/showroom', icon: Store, label: 'Showroom', link: '/admin/showroom' },
-    { key: '/admin/banner', icon: Image, label: 'Banner', link: '/admin/banner' },
-    { key: '/admin/users', icon: User, label: 'Users', link: '/admin/users' },
-
-    { key: '/admin/branch-products', icon: Tag, label: 'Branch Products', link: '/admin/branch-products' },
-    { key: 'logout', icon: LogOut, label: 'Logout', action: showLogoutModal },
-  ];
-
-  const MenuItem = ({ item, onClick }) => {
-    const IconComponent = item.icon;
-    const isActive = currentPath === item.key;
-    
-    return (
-      <div
-        className={`flex items-center px-4 py-3 cursor-pointer transition-all duration-200 ${
-          isActive 
-            ? 'bg-red-600 text-white border-r-4 border-red-400' 
-            : 'text-gray-300 hover:bg-red-700 hover:text-white'
-        }`}
-        onClick={onClick}
-      >
-        <IconComponent size={20} className="mr-3" />
-        {(!collapsed || isMobile) && <span className="text-sm font-medium">{item.label}</span>}
-      </div>
-    );
-  };
-
-  const renderSidebarMenu = () => (
-    <div className="flex flex-col h-full">
-      {menuItems.map(item => (
-        <MenuItem 
-          key={item.key} 
-          item={item} 
-          onClick={() => {
-            if (item.action) {
-              item.action();
-            }
-            closeDrawer();
-          }}
-        />
-      ))}
-    </div>
+  /* ------------------------------ navigation ----------------------------- */
+  /* Same routes as before (Branch Products intentionally removed). */
+  const menuItems = useMemo(
+    () => [
+      { key: "/admin/dashboard", icon: LayoutDashboard, label: "Dashboard", link: "/admin/dashboard" },
+      { key: "/admin/orders", icon: ShoppingCart, label: "Orders", link: "/admin/orders" },
+      { key: "/admin/products", icon: Package, label: "Products", link: "/admin/products" },
+      { key: "/admin/categories", icon: Tags, label: "Categories", link: "/admin/categories" },
+      { key: "/admin/brands", icon: Award, label: "Brands", link: "/admin/brands" },
+      { key: "/admin/showroom", icon: Store, label: "Showroom", link: "/admin/showroom" },
+      { key: "/admin/banner", icon: ImageIcon, label: "Banner", link: "/admin/banner" },
+      { key: "/admin/users", icon: Users, label: "Users", link: "/admin/users" },
+    ],
+    []
   );
 
+  const isActivePath = useCallback(
+    (key) => currentPath === key || currentPath.startsWith(`${key}/`),
+    [currentPath]
+  );
+
+  const currentPageLabel = useMemo(() => {
+    const found = menuItems.find((item) => isActivePath(item.key));
+    return found ? found.label : "Dashboard";
+  }, [menuItems, isActivePath]);
+
+  const sidebarWidth = collapsed ? SIDEBAR_COLLAPSED : SIDEBAR_EXPANDED;
+
   return (
-    <div className="min-h-screen bg-gray-50 flex">
-      {/* Desktop Sidebar */}
+    <div className="min-h-screen bg-[#f7f8fa]">
+      {/* ------------------------- Desktop sidebar ------------------------- */}
       {!isMobile && (
-        <div
-          className={`bg-red-800 text-white fixed h-full z-20 transition-all duration-300 ${
-            collapsed ? 'w-20' : 'w-56'
-          }`}
+        <aside
+          className="fixed inset-y-0 left-0 z-30 bg-white border-r border-gray-200 transition-[width] duration-200 ease-out hidden md:block"
+          style={{ width: sidebarWidth }}
         >
-          <div className="h-16 flex items-center justify-center border-b border-red-700">
-            <h1 className="text-xl font-bold tracking-wide">
-              {collapsed ? 'M' : 'Admin Manager'}
-            </h1>
-          </div>
-          <nav className="mt-4">
-            {menuItems.map(item => {
-              const IconComponent = item.icon;
-              const isActive = currentPath === item.key;
-              
-              return (
-                <Link
-                  key={item.key}
-                  to={item.link || '#'}
-                  onClick={item.action}
-                  className={`flex items-center px-4 py-3 cursor-pointer transition-all duration-200 ${
-                    isActive 
-                      ? 'bg-red-600 text-white border-r-4 border-red-400' 
-                      : 'text-gray-300 hover:bg-red-700 hover:text-white'
-                  }`}
-                >
-                  <IconComponent size={20} className="mr-3" />
-                  {!collapsed && <span className="text-sm font-medium">{item.label}</span>}
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
+          <SidebarContent
+            showLabel={!collapsed}
+            onShowLogoutModal={showLogoutModal}
+            menuItems={menuItems}
+            isActivePath={isActivePath}
+          />
+          {/* Collapse toggle */}
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="absolute -right-3 top-[72px] w-6 h-6 rounded-full bg-white border border-gray-200 shadow-sm flex items-center justify-center text-gray-400 hover:text-franko-green hover:border-franko-green transition-colors"
+          >
+            {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+          </button>
+        </aside>
       )}
 
-      {/* Mobile Drawer */}
+      {/* -------------------------- Mobile drawer -------------------------- */}
       {isMobile && drawerVisible && (
-        <div className="fixed inset-0 z-50 flex">
-          <div className="fixed inset-0 bg-black bg-opacity-50" onClick={closeDrawer}></div>
-          <div className="relative bg-red-800 text-white w-64 h-full">
-            <div className="h-16 flex items-center justify-between px-4 border-b border-red-700">
-              <h1 className="text-xl font-bold">Admin Panel</h1>
-              <button onClick={closeDrawer} className="text-white hover:text-gray-300">
-                <X size={24} />
-              </button>
-            </div>
-            <nav className="mt-4">
-              {menuItems.map(item => {
-                const IconComponent = item.icon;
-                const isActive = currentPath === item.key;
-                
-                return (
-                  <Link
-                    key={item.key}
-                    to={item.link || '#'}
-                    onClick={() => {
-                      if (item.action) item.action();
-                      closeDrawer();
-                    }}
-                    className={`flex items-center px-4 py-3 cursor-pointer transition-all duration-200 ${
-                      isActive 
-                        ? 'bg-red-600 text-white border-r-4 border-red-400' 
-                        : 'text-gray-300 hover:bg-red-700 hover:text-white'
-                    }`}
-                  >
-                    <IconComponent size={20} className="mr-3" />
-                    <span className="text-sm font-medium">{item.label}</span>
-                  </Link>
-                );
-              })}
-            </nav>
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
+          <div
+            className="absolute inset-0 bg-gray-900/50"
+            onClick={closeDrawer}
+            aria-hidden="true"
+          />
+          <div className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-white shadow-xl animate-fade-in">
+            <SidebarContent
+              showLabel
+              onNavigate={closeDrawer}
+              onCloseDrawer={closeDrawer}
+              onShowLogoutModal={showLogoutModal}
+              menuItems={menuItems}
+              isActivePath={isActivePath}
+            />
           </div>
         </div>
       )}
 
-      {/* Main Content */}
-      <div className={`flex-1 flex flex-col transition-all duration-300 ${!isMobile ? (collapsed ? 'ml-20' : 'ml-56') : 'ml-0'}`}>
+      {/* ---------------------------- Main column --------------------------- */}
+      <div
+        className="flex flex-col min-h-screen transition-[margin] duration-200 ease-out"
+        style={{ marginLeft: isMobile ? 0 : sidebarWidth }}
+      >
         {/* Header */}
-        <header className="bg-white shadow-sm border-b border-gray-200 h-16 flex items-center justify-between px-6 fixed w-full z-10"
-                style={{ width: `calc(100% - ${!isMobile ? (collapsed ? 80 : 224) : 0}px)` }}>
-          <div className="flex items-center">
+        <header className="sticky top-0 z-20 h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            {/* Mobile: open drawer */}
             <button
-              onClick={toggleCollapsed}
-              className="p-2 rounded-md hover:bg-gray-100 transition-colors"
+              type="button"
+              onClick={() => setDrawerVisible(true)}
+              className="md:hidden p-2 -ml-2 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-100"
+              aria-label="Open menu"
             >
-              {collapsed || isMobile ? <Menu size={20} /> : <ChevronLeft size={20} />}
+              <Menu size={20} />
             </button>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-gray-800 truncate">{currentPageLabel}</p>
+              <p className="text-xs text-gray-400 hidden sm:block">Franko Trading CMS</p>
+            </div>
           </div>
-          
-          <div className="flex items-center space-x-4">
-            <div className="relative">
+
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="relative" ref={dropdownRef}>
               <button
-                onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                className="flex items-center space-x-2 hover:bg-gray-100 p-2 rounded-md transition-colors"
+                type="button"
+                onClick={() => setUserDropdownOpen((o) => !o)}
+                aria-haspopup="menu"
+                aria-expanded={userDropdownOpen}
+                className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-gray-100 transition-colors"
               >
-                <div className="w-8 h-8 bg-red-500 rounded-full flex items-center justify-center">
-                  <User size={18} className="text-white" />
+                <div className="w-8 h-8 rounded-full bg-franko-green text-white flex items-center justify-center text-sm font-bold flex-shrink-0">
+                  {String(userName).charAt(0).toUpperCase()}
                 </div>
-                <span className="font-medium">Hello, {userName}</span>
+                <div className="hidden sm:block text-left">
+                  <p className="text-sm font-medium text-gray-800 leading-tight max-w-[140px] truncate">
+                    {userName}
+                  </p>
+                  {userPosition ? (
+                    <p className="text-[11px] text-gray-400 leading-tight truncate max-w-[140px]">
+                      {userPosition}
+                    </p>
+                  ) : null}
+                </div>
+                <ChevronDown
+                  size={15}
+                  className={`text-gray-400 transition-transform hidden sm:block ${
+                    userDropdownOpen ? "rotate-180" : ""
+                  }`}
+                  aria-hidden="true"
+                />
               </button>
-              
+
               {userDropdownOpen && (
-                <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg border border-gray-200 py-2 z-20">
-                  <Link
-                    to="/admin/profile"
-                    className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                    onClick={() => setUserDropdownOpen(false)}
-                  >
-                    Profile
-                  </Link>
-                  <div className="px-4 py-2 text-sm text-gray-500">
-                    Position: {userPosition || 'N/A'}
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-lg border border-gray-200 py-1.5 animate-fade-in"
+                >
+                  <div className="px-4 py-2.5 border-b border-gray-100">
+                    <p className="text-sm font-semibold text-gray-900 truncate">{userName}</p>
+                    <p className="text-xs text-gray-500 truncate">{userPosition || "Administrator"}</p>
                   </div>
                   <button
+                    type="button"
+                    role="menuitem"
                     onClick={() => {
                       setUserDropdownOpen(false);
                       showLogoutModal();
                     }}
-                    className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50"
+                    className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-franko-red hover:bg-franko-red-light transition-colors"
                   >
+                    <LogOut size={16} aria-hidden="true" />
                     Logout
                   </button>
                 </div>
@@ -236,35 +406,38 @@ const AdminLayout = ({ children }) => {
           </div>
         </header>
 
-        {/* Content */}
-        <main className="flex-1 p-4 mt-16 bg-gray-50">
-          <div className="bg-white rounded-lg shadow-sm p-6 min-h-96">
-            {children}
-          </div>
+        {/* Page content — neutral canvas; pages render white cards on it */}
+        <main className="flex-1 px-4 sm:px-6 py-5">
+          <div className="max-w-[1600px] mx-auto">{children}</div>
         </main>
       </div>
 
-      {/* Logout Modal */}
+      {/* --------------------------- Logout modal -------------------------- */}
       {isLogoutModalVisible && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="fixed inset-0 bg-black bg-opacity-50"></div>
-          <div className="relative bg-white rounded-lg p-6 max-w-md w-full mx-4">
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logout-title"
+        >
+          <div className="absolute inset-0 bg-gray-900/50" onClick={() => setIsLogoutModalVisible(false)} aria-hidden="true" />
+          <div className="relative bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl animate-fade-in">
             <div className="text-center">
-              <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <LogOut size={32} className="text-red-600" />
+              <div className="w-14 h-14 bg-franko-red-light rounded-full flex items-center justify-center mx-auto mb-4">
+                <LogOut size={26} className="text-franko-red" aria-hidden="true" />
               </div>
-              <h3 className="text-lg font-medium text-gray-900 mb-2">Confirm Logout</h3>
-              <p className="text-gray-600 mb-6">Are you sure you want to log out?</p>
-              <div className="flex space-x-4">
-                <button
-                  onClick={handleLogout}
-                  className="flex-1 bg-red-600 text-white py-2 px-4 rounded-md hover:bg-red-700 transition-colors font-medium"
-                >
+              <h3 id="logout-title" className="text-lg font-semibold text-gray-900 mb-1">
+                Confirm Logout
+              </h3>
+              <p className="text-sm text-gray-500 mb-6">Are you sure you want to log out?</p>
+              <div className="flex gap-3">
+                <button type="button" onClick={handleLogout} className="fk-btn-danger flex-1">
                   Yes, Logout
                 </button>
                 <button
-                  onClick={handleCancel}
-                  className="flex-1 bg-gray-200 text-gray-800 py-2 px-4 rounded-md hover:bg-gray-300 transition-colors font-medium"
+                  type="button"
+                  onClick={() => setIsLogoutModalVisible(false)}
+                  className="fk-btn-outline flex-1"
                 >
                   Cancel
                 </button>

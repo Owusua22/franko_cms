@@ -38,27 +38,50 @@ const getAuthToken = () => {
 };
 
 export const isTokenExpired = (token) => {
-  if (!token) return true;
-  
+  if (!token || typeof token !== "string") return true;
+
   try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return true;
-    
-    const payload = JSON.parse(atob(parts[1]));
+    const parts = token.split(".");
+    if (parts.length !== 3) {
+      /* Not a JWT (opaque token) — expiry is unknown; let the server decide. */
+      return false;
+    }
+
+    /* JWT payloads are base64URL encoded — atob() throws on "-" and "_",
+       which used to make VALID tokens look expired and caused an endless
+       login/logout loop for any token whose payload contained those
+       characters. Convert base64url -> base64 (with padding) first. */
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
     const exp = payload.exp;
-    
-    if (!exp) return false;
-    
+
+    if (typeof exp !== "number") return false;
+
     const now = Math.floor(Date.now() / 1000);
     const bufferTime = 60;
-    
+
     return (exp - bufferTime) <= now;
   } catch {
-    return true;
+    /* Undecodable payload — unknown, NOT expired. A real 401 from the API
+       remains the source of truth (handleUnauthorized below). */
+    return false;
   }
 };
 
+/* Only ONE 401 may trigger the cleanup + redirect per 5-second window.
+   Without this, a burst of parallel requests failing together re-assigned
+   window.location.href repeatedly, visibly "flashing" the login page. */
+let lastUnauthorizedAt = 0;
+
 const handleUnauthorized = () => {
+  const now = Date.now();
+  if (now - lastUnauthorizedAt < 5000) {
+    /* A 401 burst is already being handled — do nothing. */
+    return;
+  }
+  lastUnauthorizedAt = now;
+
   console.warn("🔐 401 Unauthorized - Logging out user");
   
   localStorage.removeItem("user");
@@ -70,6 +93,16 @@ const handleUnauthorized = () => {
   
   // Prevent redirect loop - check if already on login page
   if (!window.location.pathname.includes("/admin/login")) {
+    // Remember the page the user was on so, after they sign in again, they
+    // are returned to it instead of being dumped on the dashboard.
+    try {
+      const target = `${window.location.pathname}${window.location.search || ""}`;
+      if (target && target !== "/admin/login") {
+        window.sessionStorage.setItem("franko_return_to", target);
+      }
+    } catch {
+      /* storage unavailable — fall through to plain redirect */
+    }
     window.location.href = "/admin/login";
   }
 };

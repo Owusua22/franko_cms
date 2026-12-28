@@ -25,7 +25,7 @@ import {
   addProduct,
   addProductImages,
   fetchProducts,
-  fetchAllProducts, // ✅ NEW: used to resolve the created product's real ID
+  fetchAllProducts,
 } from '../../../Redux/Slice/productSlice';
 import { fetchBrands } from '../../../Redux/Slice/brandSlice';
 import { fetchShowrooms } from '../../../Redux/Slice/showRoomSlice';
@@ -64,9 +64,8 @@ const AddProduct = ({ visible, onClose }) => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [productImageFile, setProductImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
-  const [charCount, setCharCount] = useState(0);
 
-  // ✅ NEW: additional (gallery) images — uploaded after the product is created
+  // Additional (gallery) images — uploaded after the product is created
   // via POST /Product/AddProductImages/{Code}
   const [galleryItems, setGalleryItems] = useState([]);
   
@@ -361,12 +360,11 @@ const AddProduct = ({ visible, onClose }) => {
     setProductImageFile(null);
     setUploadProgress(0);
     setImagePreview(null);
-    setCharCount(0);
     setBrandSearchValue('');
     setShowroomSearchValue('');
     setCategorySearchValue('');
     setBranchLookupResult(null);
-    // ✅ NEW: clean up gallery previews
+    // Clean up gallery previews
     galleryItems.forEach((item) => URL.revokeObjectURL(item.url));
     setGalleryItems([]);
   };
@@ -663,7 +661,6 @@ const AddProduct = ({ visible, onClose }) => {
             placeholder="Enter product description (max 1000 characters)"
             autoSize={{ minRows: 3, maxRows: 5 }}
             maxLength={1000}
-            onChange={(e) => setCharCount(e.target.value.length)}
             showCount
           />
         </Form.Item>

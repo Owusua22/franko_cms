@@ -1,0 +1,372 @@
+[
+  {
+    "name": "AuthGuard: unauthenticated visit to /admin/dashboard redirects to login",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/login"
+  },
+  {
+    "name": "Dashboard: renders with header + summary cards",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Dashboard: GetOrdersByDate calls on load ≤ 3 (current + comparison month)",
+    "pass": true,
+    "extra": "calls=2"
+  },
+  {
+    "name": "Dashboard: sidebar shows Franko Trading brand",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Dashboard: Branch Products NOT in sidebar",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Dashboard: shows Total Customers card with real data",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Dashboard: no duplicate requests while idle (5s)",
+    "pass": true,
+    "extra": "5 -> 5"
+  },
+  {
+    "name": "Sidebar navigation: Orders → /admin/orders",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/orders"
+  },
+  {
+    "name": "Sidebar navigation: Products → /admin/products",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/products"
+  },
+  {
+    "name": "Sidebar navigation: Categories → /admin/categories",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/categories"
+  },
+  {
+    "name": "Sidebar navigation: Brands → /admin/brands",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/brands"
+  },
+  {
+    "name": "Sidebar navigation: Showroom → /admin/showroom",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/showroom"
+  },
+  {
+    "name": "Sidebar navigation: Banner → /admin/banner",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/banner"
+  },
+  {
+    "name": "Sidebar navigation: Users → /admin/users",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/users"
+  },
+  {
+    "name": "Branch Products: /admin/branch-products redirects to dashboard",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/dashboard"
+  },
+  {
+    "name": "Branch Products: no sidebar link anywhere in admin",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Orders: initial load fetches current month exactly once",
+    "pass": true,
+    "extra": "calls=1"
+  },
+  {
+    "name": "Orders: table shows order rows",
+    "pass": true,
+    "extra": "rows on page=10"
+  },
+  {
+    "name": "Orders: applying the SAME range 3× → at most 1 API call (cache + dedupe)",
+    "pass": true,
+    "extra": "first=1 total-after-3-applies=1"
+  },
+  {
+    "name": "Orders: search + filters trigger ZERO API calls",
+    "pass": true,
+    "extra": "calls=0"
+  },
+  {
+    "name": "Orders: changing range to a new valid range → exactly 1 API call",
+    "pass": true,
+    "extra": "calls=1"
+  },
+  {
+    "name": "Orders: invalid range (end before start) → validation error, ZERO API calls",
+    "pass": true,
+    "extra": "calls=0"
+  },
+  {
+    "name": "Orders: slow (superseded) request does not overwrite newer range",
+    "pass": true,
+    "extra": "displayed range is the LAST applied one"
+  },
+  {
+    "name": "Orders: cancelled request shows NO error message",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Orders: explicit Refresh → exactly 1 fresh API call",
+    "pass": true,
+    "extra": "calls=1"
+  },
+  {
+    "name": "Orders: navigating away and back within TTL → ZERO GetOrdersByDate calls",
+    "pass": true,
+    "extra": "calls=0"
+  },
+  {
+    "name": "Order modal: shell appears immediately (<1.5s)",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Order modal: shows structured sections",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Order modal: order items rendered",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Order modal: total amount displayed (header + summary + footer)",
+    "pass": true,
+    "extra": "Total Amount labels=4, amount formatted ₵X,XXX.XX"
+  },
+  {
+    "name": "Order modal: delivery details sits BESIDE customer information (same row)",
+    "pass": true,
+    "extra": "customer.x=342 delivery.x=740 Δy=0"
+  },
+  {
+    "name": "Order modal: shows order actions",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Order modal: exactly 1 SalesOrderGet + 1 GetOrderDeliveryAddress on first open",
+    "pass": true,
+    "extra": "sales=1 addr=1"
+  },
+  {
+    "name": "Order modal: reopening the same order → ZERO API calls (cache)",
+    "pass": true,
+    "extra": "calls=0"
+  },
+  {
+    "name": "Order modal: rapid repeated clicks → no duplicate detail requests",
+    "pass": true,
+    "extra": "sales=1 addr=1"
+  },
+  {
+    "name": "Orders: cycle update dialog opens from row action",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Orders: cycle update dialog closes via Cancel",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Products: page structure (header + cards) visible quickly",
+    "pass": true,
+    "extra": "1477ms"
+  },
+  {
+    "name": "Products: initial load issues a bounded set of catalog calls (≤5)",
+    "pass": true,
+    "extra": "calls=5"
+  },
+  {
+    "name": "Products: table renders with pagination info",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Products: product images use native lazy loading",
+    "pass": true,
+    "extra": "lazy imgs=10"
+  },
+  {
+    "name": "Products: search filters with ZERO API calls",
+    "pass": true,
+    "extra": "calls=0"
+  },
+  {
+    "name": "Products: pagination controls present",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Products: pagination page 2 works",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Products: returning to the page within TTL → ZERO catalog API calls (cache)",
+    "pass": true,
+    "extra": "calls=0"
+  },
+  {
+    "name": "Products: Add Product dialog opens (CRUD preserved)",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Responsive (tablet 820px): dashboard renders",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Responsive (mobile 390px): dashboard renders, sidebar hidden",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Responsive (mobile): drawer opens with navigation",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Responsive (mobile): drawer navigation works",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Responsive (mobile): order modal fits the viewport",
+    "pass": true,
+    "extra": "width=374"
+  },
+  {
+    "name": "Security: no API secret key embedded in served HTML",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Console: no fatal React errors during the session",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Deep link (logged out): /admin/products redirects to login",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/login"
+  },
+  {
+    "name": "Deep link: after login the user returns to /admin/products (not the dashboard)",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/products"
+  },
+  {
+    "name": "Role sidebar (Fulfillment): Franko logo + branded sidebar render on /fulfillment/orders",
+    "pass": true,
+    "extra": "http://localhost:5198/fulfillment/orders"
+  },
+  {
+    "name": "Role sidebar (Sales/Digital Marketer): Franko logo + branded sidebar render on /digi/orders",
+    "pass": true,
+    "extra": "http://localhost:5198/digi/orders"
+  },
+  {
+    "name": "Role sidebar (Content Manager): Franko logo + branded sidebar render on /content/dashboard",
+    "pass": true,
+    "extra": "http://localhost:5198/content/dashboard"
+  },
+  {
+    "name": "Role sidebar (Developer): Franko logo + branded sidebar render on /dev/dashboard",
+    "pass": true,
+    "extra": "http://localhost:5198/dev/dashboard"
+  },
+  {
+    "name": "Auto-load: a new order was created via the API",
+    "pass": true,
+    "extra": "NEW158961"
+  },
+  {
+    "name": "Auto-load: the new order appears in the Orders table without manual refresh",
+    "pass": true,
+    "extra": "NEW158961"
+  },
+  {
+    "name": "Auto-load: 'new order received' notice is shown",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Login stability: login form renders without any 'Checking access...' flash",
+    "pass": true,
+    "extra": ""
+  },
+  {
+    "name": "Login stability: page stays on /admin/login with no reload loop (5s)",
+    "pass": true,
+    "extra": "offLoginNavs=0 url=http://localhost:5198/admin/login"
+  },
+  {
+    "name": "Login stability: valid base64url JWT is NOT logged out by the token monitor (35s)",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/dashboard"
+  },
+  {
+    "name": "Login stability: expired stored session stays on login (no redirect bounce)",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/login"
+  },
+  {
+    "name": "Login stability: expired stored session is cleared quietly",
+    "pass": true,
+    "extra": "cleared"
+  },
+  {
+    "name": "Login stability: redirect-loop circuit breaker keeps the user on the login page",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/login"
+  },
+  {
+    "name": "Login stability: opaque (non-JWT) token keeps the user signed in",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/dashboard"
+  },
+  {
+    "name": "Post-login: sign-in with an old redirect streak navigates to the role page (not stranded on login)",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/dashboard"
+  },
+  {
+    "name": "Post-login: the freshly stored session survives sign-in",
+    "pass": true,
+    "extra": "session stored"
+  },
+  {
+    "name": "Post-login: poisoned return-to target does not loop the login page (lands on role route, few navs)",
+    "pass": true,
+    "extra": "url=http://localhost:5198/admin/dashboard navs=3"
+  },
+  {
+    "name": "Post-login: signed-in user on an unmatched URL lands on the role route (no catch-all loop)",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/dashboard"
+  },
+  {
+    "name": "Post-login: clean sign-in navigates to the dashboard",
+    "pass": true,
+    "extra": "http://localhost:5198/admin/dashboard"
+  }
+]

@@ -1,6 +1,13 @@
 // productSlice.js
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axiosInstance from "./AxiosInstance";
+import { cachedFetch, invalidateCache, cacheKeys } from "../../utils/requestCache";
+
+/* Catalog reads are cached briefly so navigating between the Dashboard,
+   Products page and product forms does not re-download the full catalogue
+   each time (and concurrent mounts share one request). Mutations below
+   invalidate the relevant keys so the data stays accurate. */
+const CATALOG_TTL_MS = 3 * 60 * 1000;
 
 /* ===========================
    ASYNC THUNKS — unchanged, keeping them all
@@ -13,6 +20,8 @@ export const addProduct = createAsyncThunk(
       const response = await axiosInstance.post("/", productData, {
         params: { endpoint: "/Product/Product-Post" },
       });
+      invalidateCache(cacheKeys.allProducts());
+      invalidateCache(cacheKeys.productsWithoutVariants());
       return response.data;
     } catch (error) {
       return rejectWithValue(error.response?.data || error.message || "Failed to add product");
@@ -29,6 +38,7 @@ export const updateProduct = createAsyncThunk(
         params: { endpoint: `/Product/Product_Put/${Productid}` },
         headers: { accept: "text/plain", "Content-Type": "application/json" },
       });
+      invalidateCache(cacheKeys.allProducts());
       return response.data;
     } catch (error) {
       return rejectWithValue(error.response?.data || error.message || "Failed to update product");
@@ -47,6 +57,7 @@ export const updateProductImage = createAsyncThunk(
         params: { endpoint: "/Product/Product-Image-Edit" },
         headers: { "Content-Type": "multipart/form-data" },
       });
+      invalidateCache(cacheKeys.allProducts());
       return response.data;
     } catch (error) {
       return rejectWithValue(error.response?.data || error.message || "Failed to update product image");
@@ -56,13 +67,21 @@ export const updateProductImage = createAsyncThunk(
 
 export const fetchAllProducts = createAsyncThunk(
   "products/fetchAllProducts",
-  async (_, { rejectWithValue }) => {
+  async (arg, { rejectWithValue }) => {
     try {
-      const response = await axiosInstance.get("/", {
-        params: { endpoint: "/Product/Product-Get" },
-      });
-      const products = Array.isArray(response.data) ? response.data : [];
-      return products.sort((a, b) => new Date(b.dateCreated) - new Date(a.dateCreated));
+      const force = Boolean(arg && arg.forceRefresh);
+      const products = await cachedFetch(
+        cacheKeys.allProducts(),
+        async () => {
+          const response = await axiosInstance.get("/", {
+            params: { endpoint: "/Product/Product-Get" },
+          });
+          const list = Array.isArray(response.data) ? response.data : [];
+          return list.sort((a, b) => new Date(b.dateCreated) - new Date(a.dateCreated));
+        },
+        { ttlMs: CATALOG_TTL_MS, forceRefresh: force }
+      );
+      return products;
     } catch (error) {
       return rejectWithValue(error.response?.data || error.message || "Failed to fetch all products");
     }
@@ -224,9 +243,16 @@ export const fetchProductsWithoutVariants = createAsyncThunk(
   "products/fetchProductsWithoutVariants",
   async (_, { rejectWithValue }) => {
     try {
-      const response = await axiosInstance.get("/", { params: { endpoint: "/Product/GetProductsWithoutVariants" } });
-      const products = Array.isArray(response.data) ? response.data : [];
-      return products.sort((a, b) => new Date(b.dateCreated) - new Date(a.dateCreated));
+      const products = await cachedFetch(
+        cacheKeys.productsWithoutVariants(),
+        async () => {
+          const response = await axiosInstance.get("/", { params: { endpoint: "/Product/GetProductsWithoutVariants" } });
+          const list = Array.isArray(response.data) ? response.data : [];
+          return list.sort((a, b) => new Date(b.dateCreated) - new Date(a.dateCreated));
+        },
+        { ttlMs: CATALOG_TTL_MS }
+      );
+      return products;
     } catch (error) {
       return rejectWithValue(error.response?.data || error.message || "Failed to fetch products without variants");
     }
@@ -238,7 +264,7 @@ export const createProductVariantAndMerge = createAsyncThunk(
   async (variantData, { rejectWithValue }) => {
     try {
       const now = new Date().toISOString();
-      const enrichedVariants = (Array.isArray(variantData.variants) ? variantData.variants : []).map((v, index) => ({
+      const enrichedVariants = (Array.isArray(variantData.variants) ? variantData.variants : []).map((v) => ({
         ...v,
         createdAt: v.createdAt || now,
         updatedAt: v.updatedAt || now,
@@ -307,16 +333,23 @@ export const fetchAllCTP002ProductVariants = createAsyncThunk(
   "products/fetchAllCTP002ProductVariants",
   async (_, { rejectWithValue }) => {
     try {
-      const response = await axiosInstance.get("/", { params: { endpoint: "/Product/GetAllCTP002ProductVariants" } });
-      let variants = [];
-      if (Array.isArray(response.data)) { variants = response.data; }
-      else if (Array.isArray(response.data?.data)) { variants = response.data.data; }
-      else if (Array.isArray(response.data?.variants)) { variants = response.data.variants; }
-      else if (response.data && typeof response.data === "object") {
-        Object.entries(response.data).forEach(([parentId, list]) => {
-          if (Array.isArray(list)) list.forEach((v) => variants.push({ ...v, _parentId: parentId }));
-        });
-      }
+      const variants = await cachedFetch(
+        cacheKeys.allVariants(),
+        async () => {
+          const response = await axiosInstance.get("/", { params: { endpoint: "/Product/GetAllCTP002ProductVariants" } });
+          let list = [];
+          if (Array.isArray(response.data)) { list = response.data; }
+          else if (Array.isArray(response.data?.data)) { list = response.data.data; }
+          else if (Array.isArray(response.data?.variants)) { list = response.data.variants; }
+          else if (response.data && typeof response.data === "object") {
+            Object.entries(response.data).forEach(([parentId, arr]) => {
+              if (Array.isArray(arr)) arr.forEach((v) => list.push({ ...v, _parentId: parentId }));
+            });
+          }
+          return list;
+        },
+        { ttlMs: CATALOG_TTL_MS }
+      );
       return variants;
     } catch (error) {
       return rejectWithValue(error.response?.data || error.message || "Failed to fetch all CTP002 product variants");

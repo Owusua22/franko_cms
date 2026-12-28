@@ -1,5 +1,8 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axiosInstance from "./AxiosInstance";
+import { cachedFetch, invalidateCache, cacheKeys } from "../../utils/requestCache";
+
+const BRANDS_TTL_MS = 5 * 60 * 1000;
 
 /* ============================
    FETCH BRANDS (via Lambda)
@@ -8,12 +11,19 @@ export const fetchBrands = createAsyncThunk(
   "brand/fetchBrands",
   async (_, { rejectWithValue }) => {
     try {
-      const response = await axiosInstance.get("/", {
-        params: {
-          endpoint: "/Brand/Get-Brand",
+      // Cached briefly — brands rarely change and are needed on several pages.
+      return await cachedFetch(
+        cacheKeys.brands(),
+        async () => {
+          const response = await axiosInstance.get("/", {
+            params: {
+              endpoint: "/Brand/Get-Brand",
+            },
+          });
+          return response.data;
         },
-      });
-      return response.data;
+        { ttlMs: BRANDS_TTL_MS }
+      );
     } catch (error) {
       return rejectWithValue(
         error.response?.data || error.message || "Failed to fetch brands"
@@ -50,6 +60,7 @@ export const addBrand = createAsyncThunk(
         }
       );
 
+      invalidateCache(cacheKeys.brands());
       return response.data;
     } catch (error) {
       return rejectWithValue(
@@ -83,6 +94,7 @@ export const updateBrand = createAsyncThunk(
         }
       );
 
+      invalidateCache(cacheKeys.brands());
       return response.data;
     } catch (error) {
       return rejectWithValue(

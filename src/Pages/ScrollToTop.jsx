@@ -23,7 +23,7 @@ function findScrollableElement() {
       if (el.scrollHeight > el.clientHeight && /(auto|scroll|overlay)/.test(overflowY)) {
         return el;
       }
-    } catch (e) {
+    } catch {
       // ignore cross-origin or weird nodes
     }
   }
@@ -46,9 +46,11 @@ export default function ScrollToTop({ selector } = {}) {
     }
 
     // extra attempt after paint (safe-guard for transitions)
-    requestAnimationFrame(() => {
+    const frameId = requestAnimationFrame(() => {
       if (el) el.scrollTop = 0;
     });
+
+    return () => cancelAnimationFrame(frameId);
   }, [location.pathname, location.search, location.hash, selector]);
 
   return null;

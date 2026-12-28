@@ -3,69 +3,15 @@ import React, { useState, useEffect } from 'react';
 import { Modal, Input, Button, message } from 'antd';
 import { LockOutlined, SafetyOutlined } from '@ant-design/icons';
 import axios from 'axios';
+import {
+  checkAccessCodeValidity,
+  storeAccessCode,
+  clearAccessCode,
+  getStoredAccessCode,
+} from '../utils/accessCode';
 
 // Get Lambda URL from environment
 const LAMBDA_BASE_URL = import.meta.env.VITE_LAMBDA_BASE_URL;
-
-// LocalStorage key
-const ACCESS_CODE_KEY = 'admin_access_code';
-
-// ============ Utility Functions ============
-
-/**
- * Validates if the stored access code matches the backend key
- * @returns {Promise<boolean>} - Returns true if valid, false otherwise
- */
-export const checkAccessCodeValidity = async () => {
-  const storedCode = localStorage.getItem(ACCESS_CODE_KEY);
-  
-  if (!storedCode) {
-    return false;
-  }
-  
-  try {
-    // Verify stored code against backend
-    const response = await axios.post(
-      `${LAMBDA_BASE_URL}/?endpoint=/Auth/Verify-Access-Code`,
-      { accessCode: storedCode },
-      {
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        timeout: 30000,
-      }
-    );
-    
-    return response.data?.success || false;
-  } catch (error) {
-    // If verification fails, clear the stored code
-    clearAccessCode();
-    return false;
-  }
-};
-
-/**
- * Stores the verified access code in localStorage
- * @param {string} accessCode - The verified access code
- */
-export const storeAccessCode = (accessCode) => {
-  localStorage.setItem(ACCESS_CODE_KEY, accessCode);
-};
-
-/**
- * Clears the stored access code
- */
-export const clearAccessCode = () => {
-  localStorage.removeItem(ACCESS_CODE_KEY);
-};
-
-/**
- * Gets the currently stored access code (for internal use only)
- * @returns {string|null}
- */
-export const getStoredAccessCode = () => {
-  return localStorage.getItem(ACCESS_CODE_KEY);
-};
 
 // ============ API Call to Lambda ============
 
@@ -127,8 +73,19 @@ const AccessCodeModal = ({ visible, onSuccess, onCancel }) => {
   const [isLocked, setIsLocked] = useState(false);
   const [validating, setValidating] = useState(true);
 
-  // Check existing access code on mount
+  /* Keep the latest onSuccess in a ref so the validation effect does NOT
+     re-run on every parent render (the unstable callback used to restart
+     the effect endlessly, making the modal flicker between "Checking your
+     access code..." and the code input). */
+  const onSuccessRef = React.useRef(onSuccess);
   useEffect(() => {
+    onSuccessRef.current = onSuccess;
+  }, [onSuccess]);
+
+  // Check existing access code when the modal becomes visible
+  useEffect(() => {
+    let cancelled = false;
+
     const validateExistingCode = async () => {
       if (!visible) {
         setValidating(false);
@@ -144,11 +101,12 @@ const AccessCodeModal = ({ visible, onSuccess, onCancel }) => {
 
       // Validate stored code against backend
       const isValid = await checkAccessCodeValidity();
+      if (cancelled) return;
       
       if (isValid) {
         // Stored code is still valid, grant access immediately
         message.success('Access granted!');
-        onSuccess();
+        if (onSuccessRef.current) onSuccessRef.current();
       } else {
         // Stored code is invalid or backend key changed
         clearAccessCode();
@@ -159,7 +117,11 @@ const AccessCodeModal = ({ visible, onSuccess, onCancel }) => {
     };
 
     validateExistingCode();
-  }, [visible, onSuccess]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visible]);
 
   const handleSubmit = async () => {
     if (!accessCode.trim()) {
@@ -256,7 +218,7 @@ const AccessCodeModal = ({ visible, onSuccess, onCancel }) => {
                 placeholder="Enter access code"
                 value={accessCode}
                 onChange={(e) => setAccessCode(e.target.value)}
-                onKeyPress={handleKeyPress}
+                onKeyDown={handleKeyPress}
                 size="large"
                 prefix={<LockOutlined className="text-gray-400" />}
                 disabled={isDisabled}

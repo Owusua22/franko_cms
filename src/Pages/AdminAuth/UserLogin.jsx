@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Form, Input, Button, message, Alert, Modal, Progress, Typography } from "antd";
 import { useDispatch, useSelector } from "react-redux";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import {
   UserOutlined,
   LockOutlined,
@@ -15,7 +15,9 @@ import {
   setUser,
   updateUserPassword,
   clearError,
+  logoutUser,
 } from "../../Redux/Slice/userSlice";
+import { isTokenExpired } from "../../Redux/Slice/AxiosInstance";
 import logo from "../../assets/frankoIcon.png";
 import withAccessCode from "../../Component/withAccessCode";
 
@@ -528,10 +530,56 @@ const ForceChangePasswordModal = ({ visible, user, onSuccess, onCancel }) => {
 
 /* ==================== LOGIN COMPONENT ==================== */
 
+const RETURN_TO_KEY = "franko_return_to";
+
+/* Where should the user land after authenticating? The page they originally
+   requested (router state `from` or the sessionStorage copy) wins; otherwise
+   fall back to the default page for their role. Only internal paths are
+   accepted, so a crafted value can never send the user off-site. */
+const consumeReturnTo = (location) => {
+  let target = null;
+  const from = location?.state?.from;
+  if (from && typeof from.pathname === "string") {
+    target = `${from.pathname}${from.search || ""}`;
+  }
+  if (!target) {
+    try {
+      target = window.sessionStorage.getItem(RETURN_TO_KEY);
+    } catch {
+      target = null;
+    }
+  }
+  try {
+    window.sessionStorage.removeItem(RETURN_TO_KEY);
+  } catch {
+    /* ignore */
+  }
+  if (isSafeReturnTarget(target)) return target;
+  return null;
+};
+
+/* A return-to target is ONLY accepted when it resolves to a route the app
+   actually renders (one of the known sections) with a sane internal path.
+   Anything else — a stale/dead link, junk left behind by an older build, an
+   API-shaped path like "/?endpoint=..." — is rejected, otherwise the login
+   page would navigate straight back into an unmatched route, the catch-all
+   would bounce it back to /admin/login with the same junk in state.from,
+   and the UI would blink between them forever without ever navigating. */
+const SAFE_PATH_RE = /^\/[A-Za-z0-9][A-Za-z0-9\-._~/?#[\]@!$&'()*+,;=%]*$/;
+const SECTION_PREFIXES = ["/admin", "/fulfillment", "/content", "/dev", "/digi"];
+const isSafeReturnTarget = (target) =>
+  typeof target === "string" &&
+  target.length <= 512 &&
+  SAFE_PATH_RE.test(target) &&
+  !target.startsWith("//") &&
+  !target.startsWith("/admin/login") &&
+  SECTION_PREFIXES.some((p) => target === p || target.startsWith(`${p}/`));
+
 const UserLogin = () => {
   const [form] = Form.useForm();
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
   const { loading, currentUser } = useSelector((state) => state.user);
 
   const [loginError, setLoginError] = useState(null);
@@ -548,17 +596,73 @@ const UserLogin = () => {
     };
   }, [dispatch]);
 
+  /* ---- Auto-redirect for an existing session, with two safety guards ----
+     1. A stored session is only auto-redirected when its token is not
+        *definitively* expired (undecodable/opaque tokens count as valid —
+        the server's 401 is the source of truth). An expired stored session
+        is cleared quietly and the user simply sees the login form.
+     2. Circuit breaker: if the app auto-redirects from this page more than
+        3 times within 20 seconds, something is bouncing the user back
+        (expired session, server rejecting tokens, etc.). Instead of
+        flashing between login and the dashboard forever, the stored
+        session is cleared and the login page stays put. */
   useEffect(() => {
-    if (currentUser?.position) {
-      const route = getRouteForPosition(currentUser.position);
-      navigate(route, { replace: true });
+    if (!currentUser) return;
+
+    const token = currentUser.accessToken;
+    if (token && isTokenExpired(token)) {
+      /* Definitively expired session — clear it quietly, stay on login. */
+      dispatch(logoutUser());
+      return;
     }
+
+    let recent = [];
+    try {
+      /* The app patches storage reads to return already-parsed values, so
+         getItem may hand us an array instead of a JSON string — accept both. */
+      const raw = window.sessionStorage.getItem("franko_login_redirects");
+      const parsed = Array.isArray(raw) ? raw : raw ? JSON.parse(raw) : [];
+      recent = (Array.isArray(parsed) ? parsed : [])
+        .filter((t) => typeof t === "number" && Date.now() - t < 20000);
+    } catch {
+      /* storage unavailable — treat as no recent redirects */
+    }
+    if (recent.length >= 3) {
+      /* Redirect loop detected. STAY ON THE PAGE but NEVER wipe the session:
+         a user mid sign-in could be tripping this counter with ordinary
+         re-logins, and logging them out here would strand them on the login
+         page forever. Just reset the counter and stay put — the user can
+         still sign in manually (the manual path navigates regardless). */
+      try {
+        window.sessionStorage.removeItem("franko_login_redirects");
+      } catch { /* ignore */ }
+      console.warn("Login redirect loop detected — staying on the login page.");
+      return;
+    }
+
+    if (currentUser?.position || currentUser?.accessToken) {
+      try {
+        recent.push(Date.now());
+        window.sessionStorage.setItem("franko_login_redirects", JSON.stringify(recent));
+      } catch { /* ignore */ }
+
+      if (currentUser.position) {
+        const route = consumeReturnTo(location) || getRouteForPosition(currentUser.position);
+        navigate(route, { replace: true });
+      } else {
+        /* Session restored without a position (e.g. profile fetch failed):
+           still return the user to the page they asked for. */
+        const target = consumeReturnTo(location);
+        if (target) navigate(target, { replace: true });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, navigate]);
 
   const normalizePhone = (value = "") => value.replace(/\D/g, "");
 
   const navigateToRole = (position) => {
-    const route = getRouteForPosition(position);
+    const route = consumeReturnTo(location) || getRouteForPosition(position);
     navigate(route, { replace: true });
   };
 
@@ -598,6 +702,12 @@ const UserLogin = () => {
         return;
       }
 
+      /* A manual sign-in must never be punished by the auto-redirect
+         circuit breaker — reset it so an older auto-redirect streak can
+         never wipe this brand-new session. */
+      try {
+        window.sessionStorage.removeItem("franko_login_redirects");
+      } catch { /* ignore */ }
       dispatch(setUser(result));
       message.success("Welcome back");
       navigateToRole(result.position);

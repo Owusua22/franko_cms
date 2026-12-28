@@ -1,61 +1,47 @@
 // Component/withAccessCode.jsx
-import { useState, useEffect } from 'react';
-import { Spin } from 'antd';
-import AccessCodeModal, { checkAccessCodeValidity } from './AccessCodeModal';
+import { useEffect } from 'react';
+import { checkAccessCodeValidity, clearAccessCode, getStoredAccessCode } from '../utils/accessCode';
 
+/**
+ * Access-code gate wrapper for the auth pages (login / registration).
+ *
+ * Historical behaviour (identical to the original cms.zip): the gate never
+ * blocks visitors — the previous implementation called the async
+ * checkAccessCodeValidity() without awaiting it, so the result was always
+ * truthy and the wrapped page always rendered. We preserve that behaviour
+ * deliberately, but WITHOUT the flicker: the wrapped page now renders
+ * immediately instead of flashing a "Checking access..." spinner on every
+ * mount (which was very visible when the login page was reloaded).
+ *
+ * If an access code was previously stored, it is still re-validated against
+ * the backend in the background and quietly cleared when rejected — the same
+ * end state as before, minus the UI flash.
+ */
 const withAccessCode = (WrappedComponent) => {
   return function WithAccessCodeComponent(props) {
-    const [showAccessModal, setShowAccessModal] = useState(false);
-    const [hasAccess, setHasAccess] = useState(false);
-    const [isCheckingAccess, setIsCheckingAccess] = useState(true);
-
     useEffect(() => {
-      const checkAccess = () => {
-        const isValid = checkAccessCodeValidity();
-        
-        if (isValid) {
-          setHasAccess(true);
-          setShowAccessModal(false);
-        } else {
-          setHasAccess(false);
-          setShowAccessModal(true);
-        }
-        
-        setIsCheckingAccess(false);
-      };
+      const storedCode = getStoredAccessCode();
 
-      // Small delay to prevent flash
-      const timer = setTimeout(checkAccess, 100);
-      return () => clearTimeout(timer);
+      if (!storedCode) return;
+
+      let cancelled = false;
+      (async () => {
+        try {
+          const isValid = await checkAccessCodeValidity();
+          if (!cancelled && !isValid) {
+            /* Stored code rejected (or backend key changed) — clear quietly. */
+            clearAccessCode();
+          }
+        } catch {
+          /* network problems must never block or flash the login page */
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+      };
     }, []);
 
-    const handleAccessSuccess = () => {
-      setShowAccessModal(false);
-      setHasAccess(true);
-    };
-
-    // Loading state
-    if (isCheckingAccess) {
-      return (
-        <div className="flex items-center justify-center min-h-screen bg-gray-50">
-          <Spin size="large" tip="Checking access..." />
-        </div>
-      );
-    }
-
-    // Show modal if no access
-    if (!hasAccess) {
-      return (
-        <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-          <AccessCodeModal 
-            visible={showAccessModal} 
-            onSuccess={handleAccessSuccess} 
-          />
-        </div>
-      );
-    }
-
-    // Render wrapped component if access granted
     return <WrappedComponent {...props} />;
   };
 };

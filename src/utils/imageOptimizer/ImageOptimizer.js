@@ -62,7 +62,7 @@ export const typeLabel = (mimeType) => {
 export const toWebpName = (fileName) => {
   const base = String(fileName || "")
     .replace(/\.[^.]+$/, "")
-    .replace(/[^\w\-]+/g, "-")
+    .replace(/[^\w-]+/g, "-")
     .replace(/-{2,}/g, "-")
     .replace(/^-+|-+$/g, "");
   return `${base || "image"}.webp`;

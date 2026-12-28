@@ -4,9 +4,11 @@ import { createSlice } from '@reduxjs/toolkit';
 const loadWishlist = () => {
   try {
     const data = localStorage.getItem('wishlist');
-    return data ? (data) : [];
-  } catch (e) {
- 
+    if (!data) return [];
+    const parsed = typeof data === 'string' ? JSON.parse(data) : data;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    /* ignore invalid stored wishlist */
     return [];
   }
 };
@@ -14,9 +16,9 @@ const loadWishlist = () => {
 // Save wishlist to localStorage
 const saveWishlist = (wishlist) => {
   try {
-    localStorage.setItem('wishlist', (wishlist));
-  } catch (e) {
-
+    localStorage.setItem('wishlist', JSON.stringify(wishlist));
+  } catch {
+    /* ignore storage write failures (e.g. quota exceeded) */
   }
 };
 
@@ -34,7 +36,7 @@ const wishlistSlice = createSlice({
         if (state.items.length < 10) {
           state.items.push(action.payload);
         } else {
-     
+          /* wishlist is capped at 10 items */
         }
         saveWishlist(state.items);
       }

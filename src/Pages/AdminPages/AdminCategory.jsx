@@ -17,6 +17,100 @@ import {
 } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 
+const PaginationComponent = ({
+  totalPages,
+  currentPage,
+  itemsPerPage,
+  totalEntries,
+  handleItemsPerPageChange,
+  handlePageChange,
+}) => {
+    if (totalPages <= 1) return null;
+
+    const getVisiblePages = () => {
+        const delta = 2;
+        const range = [];
+        const rangeWithDots = [];
+
+        for (let i = Math.max(2, currentPage - delta); i <= Math.min(totalPages - 1, currentPage + delta); i++) {
+            range.push(i);
+        }
+
+        if (currentPage - delta > 2) {
+            rangeWithDots.push(1, '...');
+        } else {
+            rangeWithDots.push(1);
+        }
+
+        rangeWithDots.push(...range);
+
+        if (currentPage + delta < totalPages - 1) {
+            rangeWithDots.push('...', totalPages);
+        } else if (totalPages > 1) {
+            rangeWithDots.push(totalPages);
+        }
+
+        return rangeWithDots;
+    };
+
+    return (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6 px-6 py-4 bg-gray-50 border-t">
+            <div className="flex items-center gap-2 text-sm text-gray-600">
+                <span>Show</span>
+                <select
+                    value={itemsPerPage}
+                    onChange={handleItemsPerPageChange}
+                    className="px-2 py-1 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                >
+                    <option value={5}>5</option>
+                    <option value={10}>10</option>
+                    <option value={20}>20</option>
+                    <option value={50}>50</option>
+                </select>
+                <span>of {totalEntries} entries</span>
+            </div>
+            
+            <div className="flex items-center gap-2">
+                <button
+                    onClick={() => handlePageChange(currentPage - 1)}
+                    disabled={currentPage === 1}
+                    className="flex items-center px-3 py-2 text-sm font-medium text-gray-500 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                    <ChevronLeft className="w-4 h-4 mr-1" />
+                    Previous
+                </button>
+                
+                {getVisiblePages().map((page, index) => (
+                    <button
+                        key={index}
+                        onClick={() => typeof page === 'number' && handlePageChange(page)}
+                        disabled={page === '...'}
+                        className={`px-3 py-2 text-sm font-medium rounded-lg transition-colors ${
+                            page === currentPage
+                                ? 'bg-blue-600 text-white border border-blue-600'
+                                : page === '...'
+                                ? 'text-gray-400 cursor-default'
+                                : 'text-gray-700 bg-white border border-gray-300 hover:bg-gray-50'
+                        }`}
+                    >
+                        {page}
+                    </button>
+                ))}
+                
+                <button
+                    onClick={() => handlePageChange(currentPage + 1)}
+                    disabled={currentPage === totalPages}
+                    className="flex items-center px-3 py-2 text-sm font-medium text-gray-500 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                    Next
+                    <ChevronRight className="w-4 h-4 ml-1" />
+                </button>
+            </div>
+        </div>
+    );
+};
+
+
 const AdminCategory = () => {
     const dispatch = useDispatch();
     const { categories = [], loading, error } = useSelector((state) => state.categories);
@@ -191,111 +285,25 @@ const validateForm = useCallback(() => {
         dispatch(fetchCategories());
     }, [dispatch]);
 
-    // Enhanced pagination component
-    const PaginationComponent = () => {
-        if (totalPages <= 1) return null;
-
-        const getVisiblePages = () => {
-            const delta = 2;
-            const range = [];
-            const rangeWithDots = [];
-
-            for (let i = Math.max(2, currentPage - delta); i <= Math.min(totalPages - 1, currentPage + delta); i++) {
-                range.push(i);
-            }
-
-            if (currentPage - delta > 2) {
-                rangeWithDots.push(1, '...');
-            } else {
-                rangeWithDots.push(1);
-            }
-
-            rangeWithDots.push(...range);
-
-            if (currentPage + delta < totalPages - 1) {
-                rangeWithDots.push('...', totalPages);
-            } else if (totalPages > 1) {
-                rangeWithDots.push(totalPages);
-            }
-
-            return rangeWithDots;
-        };
-
-        return (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6 px-6 py-4 bg-gray-50 border-t">
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                    <span>Show</span>
-                    <select
-                        value={itemsPerPage}
-                        onChange={handleItemsPerPageChange}
-                        className="px-2 py-1 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                    >
-                        <option value={5}>5</option>
-                        <option value={10}>10</option>
-                        <option value={20}>20</option>
-                        <option value={50}>50</option>
-                    </select>
-                    <span>of {filteredAndSortedCategories.length} entries</span>
-                </div>
-                
-                <div className="flex items-center gap-2">
-                    <button
-                        onClick={() => handlePageChange(currentPage - 1)}
-                        disabled={currentPage === 1}
-                        className="flex items-center px-3 py-2 text-sm font-medium text-gray-500 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    >
-                        <ChevronLeft className="w-4 h-4 mr-1" />
-                        Previous
-                    </button>
-                    
-                    {getVisiblePages().map((page, index) => (
-                        <button
-                            key={index}
-                            onClick={() => typeof page === 'number' && handlePageChange(page)}
-                            disabled={page === '...'}
-                            className={`px-3 py-2 text-sm font-medium rounded-lg transition-colors ${
-                                page === currentPage
-                                    ? 'bg-blue-600 text-white border border-blue-600'
-                                    : page === '...'
-                                    ? 'text-gray-400 cursor-default'
-                                    : 'text-gray-700 bg-white border border-gray-300 hover:bg-gray-50'
-                            }`}
-                        >
-                            {page}
-                        </button>
-                    ))}
-                    
-                    <button
-                        onClick={() => handlePageChange(currentPage + 1)}
-                        disabled={currentPage === totalPages}
-                        className="flex items-center px-3 py-2 text-sm font-medium text-gray-500 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    >
-                        Next
-                        <ChevronRight className="w-4 h-4 ml-1" />
-                    </button>
-                </div>
-            </div>
-        );
-    };
 
     return (
-        <div className="min-h-screen bg-gray-50">
+        <div className="animate-fade-in">
             <div className=" mx-auto">
                 {/* Header Section */}
-                <div className="mb-8">
-                    <div className="flex items-center justify-between">
+                <div className="mb-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                            <div className="p-2 bg-green-100 rounded-lg">
-                                <FolderOpen className="w-8 h-8 text-green-600" />
+                            <div className="p-2.5 bg-franko-green-light rounded-lg">
+                                <FolderOpen className="w-6 h-6 text-franko-green" />
                             </div>
                             <div>
-                                <h1 className="text-2xl font-bold text-gray-900">Categories Management</h1>
-                                <p className="text-gray-600 mt-1">Organize and manage your product categories</p>
+                                <h1 className="fk-page-title">Categories</h1>
+                                <p className="fk-page-subtitle">Organize and manage your product categories</p>
                             </div>
                         </div>
                         <button
                             onClick={handleRefresh}
-                            className="flex items-center gap-2 px-4 py-2 text-gray-600 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+                            className="fk-btn-outline"
                         >
                             <RefreshCw className="w-4 h-4" />
                             Refresh
@@ -315,7 +323,7 @@ const validateForm = useCallback(() => {
                                     placeholder="Search by name or ID..."
                                     value={searchQuery}
                                     onChange={handleSearchChange}
-                                    className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                                    className="fk-input pl-10"
                                 />
                                 {searchQuery && (
                                     <button
@@ -465,7 +473,14 @@ const validateForm = useCallback(() => {
                             </div>
                         </>
                     )}
-                    <PaginationComponent />
+                    <PaginationComponent
+                        totalPages={totalPages}
+                        currentPage={currentPage}
+                        itemsPerPage={itemsPerPage}
+                        totalEntries={filteredAndSortedCategories.length}
+                        handleItemsPerPageChange={handleItemsPerPageChange}
+                        handlePageChange={handlePageChange}
+                    />
                 </div>
 
                 {/* Modal */}
